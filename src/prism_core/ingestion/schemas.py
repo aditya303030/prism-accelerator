@@ -182,17 +182,25 @@ def validate_source_schema(df, dataset_name):
         for field in df.schema.fields
     }
 
-    missing_columns = set(expected_fields) - set(actual_fields)
-    unexpected_columns = set(actual_fields) - set(expected_fields)
+    # Exclude Auto Loader's rescued-data column from source-schema comparison.
+    # The column remains in the original DataFrame.
+    comparable_fields = {
+        name: field
+        for name, field in actual_fields.items()
+        if name != "_rescued_data"
+    }
+
+    missing_columns = set(expected_fields) - set(comparable_fields)
+    unexpected_columns = set(comparable_fields) - set(expected_fields)
 
     # for each 
     type_mismatches = {
         name: {
             "expected": str(expected_fields[name]),
-            "actual": str(actual_fields[name])
+            "actual": str(comparable_fields[name])
         }
-        for name in expected_fields.keys() and actual_fields.keys()
-        if expected_fields[name] != actual_fields[name] # checks if the fields assigned to the col names are different to identify type mismatches
+        for name in expected_fields.keys() & comparable_fields.keys()
+        if expected_fields[name] != comparable_fields[name] # checks if the fields assigned to the col names are different to identify type mismatches
     }
 
     # missing columns or unexpected columns or type mismatches exist then raise an error.
@@ -205,7 +213,6 @@ def validate_source_schema(df, dataset_name):
         )
 
     return True
-
 
 
 

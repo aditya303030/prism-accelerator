@@ -58,6 +58,7 @@ def write_to_delta(df, config, dataset_name, micro_batch_id):
         df.write
         .format("delta")
         .mode("append")
+        .option("mergeSchema", "true")
         .option("txnAppId", transaction_app_id)
         .option("txnVersion", int(micro_batch_id))
         .saveAsTable(table_name)

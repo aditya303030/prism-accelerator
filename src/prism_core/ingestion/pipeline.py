@@ -1,3 +1,4 @@
+
 import logging
 from pyspark.sql import functions as F
 
@@ -42,7 +43,17 @@ def verify_bronze_table(spark, table_name):
                 F.when(F.col(column).isNull(), 1).otherwise(0)
             ).alias(f"null_{column}")
             for column in audit_columns
-        ]
+        ],
+        *(
+            [
+                F.sum(
+                    F.when(F.col("_rescued_data").isNotNull(), 1)
+                    .otherwise(0)
+                ).alias("rescued_records")
+            ]
+            if "_rescued_data" in df.columns
+            else []
+        )
     ).first().asDict()
 
     # return a key value pair of column and number of null values in that column
@@ -62,6 +73,7 @@ def verify_bronze_table(spark, table_name):
     return {
         "table_name": table_name,
         "total_records": metrics["total_records"],
+        "rescued_records": metrics.get("rescued_records", 0),
         "format": table_details["format"],
         "audit_columns_valid": True,
     }
@@ -99,7 +111,7 @@ def ingest_dataset(spark, config, dataset_name):
     logger.info("Starting ingestion for %s", dataset_name)
 
     source_stream = create_autoloader_stream(
-        spark = spark,
+        spark=spark,
         dataset_name=dataset_name,
         source_path=source_path,
         schema_location=schema_location
@@ -120,30 +132,45 @@ def ingest_dataset(spark, config, dataset_name):
                 dataset_name
             )
             return
-        
+
         # validate source schema and add audit columns
         validate_source_schema(batch_df, dataset_name)
 
+        # Check whether Auto Loader rescued any data.
+        if "_rescued_data" in batch_df.columns:
+            rescued_count = (
+                batch_df
+                .filter(F.col("_rescued_data").isNotNull())
+                .count()
+            )
+
+            if rescued_count > 0:
+                logger.warning(
+                    "%s records contain rescued data for %s",
+                    rescued_count,
+                    dataset_name
+                )
+
         audited_df = add_audit_columns(
-            df = batch_df,
+            df=batch_df,
             dataset_name=dataset_name,
             batch_id=micro_batch_id
         )
-        
+
         # validate audited columns and write to delta tables
         validate_audit_columns(audited_df)
 
         write_to_delta(
-            df = audited_df,
-            config = config,
-            dataset_name = dataset_name,
-            micro_batch_id = micro_batch_id
+            df=audited_df,
+            config=config,
+            dataset_name=dataset_name,
+            micro_batch_id=micro_batch_id
         )
 
         logger.info(
             "Successfully wrote micro-batch %s for %s",
             micro_batch_id,
-            dataset_name 
+            dataset_name
         )
 
     # this configures and starts our Databricks Structured Streaming pipeline using Auto Loader
