@@ -10,7 +10,27 @@ schemas:
 
 storage:
   landing_zone: "/Volumes/prism_dev/bronze/landing_zone"
-  checkpoint_base: "/Volumes/prism_dev/ops/checkpoints"
+  # Auto Loader schema tracking and streaming checkpoints
+  schema_location_base: "/Volumes/prism_dev/ops/checkpoints/_schemas"
+  checkpoint_base: "/Volumes/prism_dev/ops/checkpoints/_checkpoints"
+
+ingestion:
+  source_subdirectory: "source_data"
+  file_format: "parquet"
+  trigger: "availableNow"
+  write_mode: "append"
+
+  source_datasets:
+    - crm_contact
+    - crm_interaction
+    - acct_customer
+    - acct_account
+    - acct_account_owner
+    - cust_holding_snapshot
+    - cust_security_master
+    - txn_ledger
+    - ref_advisor
+    - ref_branch
 
 synthetic_data:
   seed: 42
