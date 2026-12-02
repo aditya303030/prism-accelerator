@@ -39,19 +39,21 @@ def write_to_delta(df, config, dataset_name, micro_batch_id):
 
     Delta transaction identifiers make retries of the same
     micro-batch idempotent.
-    
-    :param df: Description
-    :param config: Description
-    :param dataset_name: Description
-    :param micro_batch_id: Description
+
+    :param df: DataFrame containing the audited source records
+    :param config: Project configuration dictionary
+    :param dataset_name: Name of the source dataset
+    :param micro_batch_id: Spark-provided micro-batch ID
     """
 
     table_name = get_bronze_table_name(config, dataset_name)
 
-    # this keeps the transaction application ID stable for this dataset
+    # Build a stable application ID for this dataset.
     transaction_app_id = (
-        f"prism-bronze-{config["catalog"]}"
-        f"{config["schemas"]["bronze"]}-{dataset_name}"
+        f"{config['environment']}-"
+        f"{config['catalog']}-"
+        f"{config['schemas']['bronze']}-"
+        f"{dataset_name}"
     )
 
     (
@@ -70,6 +72,7 @@ def write_to_delta(df, config, dataset_name, micro_batch_id):
     )
 
     return table_name
+
 
 
 # this validates if the table was created successfully or not
