@@ -50,11 +50,9 @@ def write_to_delta(df, config, dataset_name, micro_batch_id):
 
     # Build a stable application ID for this dataset.
     transaction_app_id = (
-        f"{config['environment']}-"
-        f"{config['catalog']}-"
-        f"{config['schemas']['bronze']}-"
-        f"{dataset_name}"
-    )
+    f"prism-bronze-{config['catalog']}"
+    f"{config['schemas']['bronze']}-{dataset_name}"
+)
 
     (
         df.write
