@@ -4,6 +4,7 @@ from pyspark.sql import functions as F
 
 from prism_core.ingestion.autoloader import create_autoloader_stream
 from prism_core.ingestion.schema_validation import validate_source_schema
+from prism_core.ingestion.schema_registry import update_schema_registry
 from prism_core.ingestion.audit import (
     add_audit_columns,
     validate_audit_columns,
@@ -32,7 +33,7 @@ def verify_bronze_table(spark, table_name):
         "_record_hash"
     ]
 
-    # calculates the total number of records in your DataFrame 
+    # calculates the total number of records in your DataFrame
     # and the number of null values in each audit column.
     # It then stores those metrics in a Python dictionary
     metrics = df.agg(
@@ -66,8 +67,10 @@ def verify_bronze_table(spark, table_name):
 
     # if there are any nulls throw an error
     if invalid_nulls:
-        raise ValueError(f"Audit validation failed for {table_name}: {invalid_nulls}")
-    
+        raise ValueError(
+            f"Audit validation failed for {table_name}: {invalid_nulls}"
+        )
+
     table_details = validate_delta_table(spark, table_name)
 
     return {
@@ -89,6 +92,7 @@ def ingest_dataset(spark, config, dataset_name):
     3. Add audit columns.
     4. Validate audit columns.
     5. Write the micro-batch to Delta.
+    6. Update the schema registry after a successful Bronze write.
     """
 
     landing_zone = config["storage"]["landing_zone"]
@@ -133,12 +137,21 @@ def ingest_dataset(spark, config, dataset_name):
             )
             return
 
-        # validate source schema and add audit columns
+        # validate source schema against the schema registry
+        # spark and config are passed because validation retrieves
+        # the previously registered schema from the registry table
         schema_report = validate_source_schema(
             df=batch_df,
             dataset_name=dataset_name,
             spark=spark,
             config=config,
+        )
+
+        # log the detected schema changes for monitoring
+        logger.info(
+            "Schema validation report for %s: %s",
+            dataset_name,
+            schema_report
         )
 
         # Check whether Auto Loader rescued any data.
@@ -156,6 +169,7 @@ def ingest_dataset(spark, config, dataset_name):
                     dataset_name
                 )
 
+        # validate source schema and add audit columns
         audited_df = add_audit_columns(
             df=batch_df,
             dataset_name=dataset_name,
@@ -170,6 +184,15 @@ def ingest_dataset(spark, config, dataset_name):
             config=config,
             dataset_name=dataset_name,
             micro_batch_id=micro_batch_id
+        )
+
+        # update the schema registry only after the Bronze write succeeds
+        # this records newly discovered columns and updates their metadata
+        update_schema_registry(
+            spark=spark,
+            config=config,
+            dataset_name=dataset_name,
+            source_schema=batch_df.schema,
         )
 
         logger.info(
@@ -208,7 +231,7 @@ def run_bronze_ingestion(spark, config):
 
     if config["ingestion"]["write_mode"] != "append":
         raise ValueError("This pipeline currently supports append mode.")
-    
+
     catalog = config["catalog"]
     bronze_schema = config["schemas"]["bronze"]
 
@@ -218,7 +241,7 @@ def run_bronze_ingestion(spark, config):
         raise ValueError(
             f"Destination schema does not exists: {catalog}.{bronze_schema}"
         )
-    
+
     datasets = config["ingestion"]["source_datasets"]
 
     results = []
