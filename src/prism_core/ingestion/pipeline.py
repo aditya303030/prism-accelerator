@@ -39,17 +39,24 @@ def verify_bronze_table(spark, table_name):
     metrics = df.agg(
         F.count("*").alias("total_records"),
         *[
-            # counts null values in each audit column
-            F.sum(
-                F.when(F.col(column).isNull(), 1).otherwise(0)
+            # counts all the null values in each audit column
+            F.coalesce(
+                F.sum(
+                    F.when(F.col(column).isNull(), 1).otherwise(0)
+                ),
+                F.lit(0)
             ).alias(f"null_{column}")
             for column in audit_columns
         ],
+        # counts non null values in _resucued_data column
         *(
             [
-                F.sum(
-                    F.when(F.col("_rescued_data").isNotNull(), 1)
-                    .otherwise(0)
+                F.coalesce(
+                    F.sum(
+                        F.when(F.col("_rescued_data").isNotNull(), 1)
+                        .otherwise(0)
+                    ),
+                    F.lit(0)
                 ).alias("rescued_records")
             ]
             if "_rescued_data" in df.columns
