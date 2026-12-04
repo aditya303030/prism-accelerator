@@ -3,7 +3,7 @@ import logging
 from pyspark.sql import functions as F
 
 from prism_core.ingestion.autoloader import create_autoloader_stream
-from prism_core.ingestion.schemas import validate_source_schema
+from prism_core.ingestion.schema_validation import validate_source_schema
 from prism_core.ingestion.audit import (
     add_audit_columns,
     validate_audit_columns,
@@ -134,7 +134,12 @@ def ingest_dataset(spark, config, dataset_name):
             return
 
         # validate source schema and add audit columns
-        validate_source_schema(batch_df, dataset_name)
+        schema_report = validate_source_schema(
+            df=batch_df,
+            dataset_name=dataset_name,
+            spark=spark,
+            config=config,
+        )
 
         # Check whether Auto Loader rescued any data.
         if "_rescued_data" in batch_df.columns:
