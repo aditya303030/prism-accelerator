@@ -91,6 +91,7 @@ def _build_output_filename(
 
     return f"{source_prefix}_{table_name}_{run_timestamp}.parquet"
 
+
 def save_dataframes(
     dataframes,
     output_directory,
@@ -584,6 +585,7 @@ def generate_synthetic_data(config_path):
 
 
 
+
 def _read_existing_dataset(base_directory, dataset_name):
     """
     Read every Parquet file already written for one generated dataset.
@@ -640,11 +642,15 @@ def save_incremental_dataframes(
     output_directory,
     source_prefixes,
     run_timestamp,
+    batch_id,
     default_source_prefix="private"
 ):
     """
     Save each batch to a new Parquet file without overwriting prior files.
+
     Temporary files are renamed only after each individual write succeeds.
+    Returns the paths published by this save operation so the outer batch
+    function can clean them up if a later operation fails.
     """
     output_directory = Path(output_directory)
     pending_writes = []
@@ -659,7 +665,8 @@ def save_incremental_dataframes(
         output_path = table_directory / _build_output_filename(
             table_name,
             source_prefix,
-            run_timestamp
+            run_timestamp,
+            batch_id=batch_id
         )
 
         if output_path.exists():
@@ -693,8 +700,13 @@ def save_incremental_dataframes(
                 f"{len(dataframes[table_name]):,} rows -> {output_path}"
             )
 
+        # Return only files successfully published by this save operation.
+        # The caller uses these paths if a later step in the overall batch fails.
+        return published_paths
+
     except Exception:
-        # Remove files from an incomplete batch so it cannot be ingested partially.
+        # Remove temporary and published files created by this save operation.
+        # Pre-existing files are never added to these tracking lists.
         for path in temporary_paths + published_paths:
             if path.exists():
                 path.unlink()
@@ -741,8 +753,8 @@ def generate_incremental_synthetic_data(
     source_directory = landing_zone / "source_data"
     private_directory = landing_zone / "_private"
 
-    # Keep batch IDs as logical run identifiers even though they are not in
-    # filenames. A manifest prevents the same batch ID from being generated twice.
+    # Include the batch ID in filenames to identify each incremental batch.
+    # A manifest also prevents the same batch ID from being generated twice.
     manifest_directory = private_directory / "_batch_manifest"
     manifest_path = manifest_directory / f"{batch_id}.json"
 
@@ -1017,53 +1029,60 @@ def generate_incremental_synthetic_data(
         "truth_client_map": truth_client_map
     }
 
-    # 11. Publish the new batch and record its logical batch ID.
-    manifest_directory.mkdir(parents=True, exist_ok=True)
-    manifest = {
-        "batch_id": batch_id,
-        "run_timestamp": run_timestamp,
-        "status": "in_progress"
-    }
-    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    # Track only files successfully published by this generation run.
+    # This prevents cleanup from deleting files that existed beforehand.
+    published_paths = []
 
     try:
-        save_incremental_dataframes(
+        # 11. Publish the new batch and record its logical batch ID.
+        manifest_directory.mkdir(parents=True, exist_ok=True)
+        manifest = {
+            "batch_id": batch_id,
+            "run_timestamp": run_timestamp,
+            "status": "in_progress"
+        }
+        manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        # Save source datasets and retain the paths created by this operation.
+        source_paths = save_incremental_dataframes(
             source_data,
             source_directory,
             source_prefixes,
             run_timestamp,
+            batch_id=batch_id,
             default_source_prefix="source"
         )
+        published_paths.extend(source_paths)
 
-        save_incremental_dataframes(
+        # Save private datasets and retain their successfully published paths.
+        private_paths = save_incremental_dataframes(
             private_data,
             private_directory,
             source_prefixes,
-            run_timestamp
+            run_timestamp,
+            batch_id=batch_id
         )
+        published_paths.extend(private_paths)
 
+        # Mark the batch completed only after both source and private data save.
         manifest["status"] = "completed"
         manifest_path.write_text(
             json.dumps(manifest, indent=2),
             encoding="utf-8"
         )
+
     except Exception:
-        # Remove files from an incomplete batch so Auto Loader cannot ingest it partially.
-        for output_directory, datasets, default_prefix in (
-            (source_directory, source_data, "source"),
-            (private_directory, private_data, "private")
-        ):
-            for table_name in datasets:
-                prefix = source_prefixes.get(table_name, default_prefix)
-                output_path = (
-                    output_directory
-                    / table_name
-                    / _build_output_filename(table_name, prefix, run_timestamp)
-                )
-                if output_path.exists():
-                    output_path.unlink()
+        # Remove only files published by this run.
+        # Each save function also cleans up its own partial files if that
+        # individual save operation fails.
+        for path in published_paths:
+            if path.exists():
+                path.unlink()
+
+        # Remove the in-progress manifest so the batch can be retried safely.
         if manifest_path.exists():
             manifest_path.unlink()
+
         raise
 
     print(
