@@ -50,6 +50,22 @@ synthetic_data:
     crm_orphans: 0.05
     joint_accounts: 0.20
     dq_anomalies: 0.015
+  incremental:
+    batch_size: 100
+    batch_id: "batch_001"
+
+file_naming:
+  source_prefixes:
+    acct_customer: core
+    acct_account: core
+    acct_account_owner: core
+    cust_holding_snapshot: core
+    txn_ledger: core
+    crm_contact: crm
+    crm_interaction: crm
+    ref_branch: reference
+    ref_advisor: reference
+    cust_security_master: reference
 
 dq_thresholds:
   min_pass_rate: 0.98

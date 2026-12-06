@@ -1,26 +1,46 @@
 import hashlib
 import pandas as pd
 
-def generate_households(config, rngs):
+
+def generate_households(
+    config,
+    rngs,
+    client_count=None,
+    household_count=None,
+    client_start_number=1,
+    household_start_number=1
+):
     rng = rngs["python"]
 
     # get client_count and household_count from dev.yml
-    client_count = config["synthetic_data"]["scale"]["clients"]
-    household_count = config["synthetic_data"]["scale"]["households"]
+    if client_count is None:
+        client_count = config["synthetic_data"]["scale"]["clients"]
 
-    # creating  unique client_ids for clients and households
+    if household_count is None:
+        household_count = config["synthetic_data"]["scale"]["households"]
+
+    if client_count <= 0 or household_count <= 0:
+        raise ValueError("Client and household counts must be positive.")
+
+    if household_count > client_count:
+        raise ValueError("Household count cannot exceed client count.")
+
+    if client_start_number < 1 or household_start_number < 1:
+        raise ValueError("ID starting numbers must be positive.")
+
+    # creating unique client_ids for clients and households
     client_ids = []
 
     # this is for creating client_ids to assign to households, not creating actual clients
     for number in range(client_count):
         # creates a random client id
-        golden_client_id = f"GC{number + 1:06d}"
+        golden_client_id = f"GC{client_start_number + number:06d}"
         client_ids.append(golden_client_id)
-    
+
     household_ids = []
 
     for number in range(household_count):
-        household_id = f"HH{number + 1:06d}"
+        household_id = f"HH{household_start_number + number:06d}"
         household_ids.append(household_id)
 
     # shuffling client_ids so they are distributed randomly
@@ -37,7 +57,7 @@ def generate_households(config, rngs):
         })
 
     # then distribute the remaining clients across existing households
-    # takes all client ids starting from the position immediately after the first houseold_count clients
+    # takes all client ids starting from the position immediately after the first household_count clients
     remaining_client_ids = client_ids[household_count:]
 
     for golden_client_id in remaining_client_ids:
@@ -55,18 +75,32 @@ def generate_households(config, rngs):
             "golden_client_id": golden_client_id,
             "relationship": relationship
         })
-    
+
     households = pd.DataFrame(household_members)
 
     return households
 
 
-def generate_clients(config, households, advisors, rngs):
+def generate_clients(
+    config,
+    households,
+    advisors,
+    rngs,
+    client_count=None,
+    start_number=1
+):
     fake = rngs["faker"]
     rng = rngs["python"]
     np_rng = rngs["numpy"]
 
-    client_count = config["synthetic_data"]["scale"]["clients"]
+    if client_count is None:
+        client_count = config["synthetic_data"]["scale"]["clients"]
+
+    if client_count <= 0:
+        raise ValueError("Client count must be positive.")
+
+    if start_number < 1:
+        raise ValueError("Client ID starting number must be positive.")
 
     # make sure households and advisors exist
     if households.empty:
@@ -75,8 +109,7 @@ def generate_clients(config, households, advisors, rngs):
     if advisors.empty:
         raise ValueError("Cannot generate clients without advisors.")
 
-
-    # generateing a lognormal AUM value for each client
+    # generating a lognormal AUM value for each client
     target_aum_values = np_rng.lognormal(
         mean=11,
         sigma=1.2,
@@ -92,7 +125,6 @@ def generate_clients(config, households, advisors, rngs):
     # uhnw = ultra high net worth, hnw = high net worth
     uhnw_count = round(client_count * 0.05)
     hnw_count = round(client_count * 0.25)
-    # mass_affluent_count = client_count - uhnw_count - hnw_count
 
     # assign wealth segments into uhnw, hnw, and mass affluent based on AUM ranking
     segments = [None] * client_count
@@ -121,7 +153,12 @@ def generate_clients(config, households, advisors, rngs):
 
     # this creates the actual clients
     for number in range(client_count):
-        golden_client_id = f"GC{number + 1:06d}"
+        golden_client_id = f"GC{start_number + number:06d}"
+
+        if golden_client_id not in household_lookup:
+            raise ValueError(
+                f"No household assignment found for {golden_client_id}."
+            )
 
         first_name = fake.first_name()
         middle_name = fake.first_name()
@@ -148,7 +185,7 @@ def generate_clients(config, households, advisors, rngs):
         state = fake.state_abbr()
         zip_code = fake.zipcode()
 
-        # gnerate client kyc status, riskProfile, and onboarding date
+        # generate client kyc status, riskProfile, and onboarding date
         kyc_status = rng.choice([
             "VERIFIED",
             "PENDING",

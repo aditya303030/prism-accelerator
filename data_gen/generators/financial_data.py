@@ -1,11 +1,10 @@
 import pandas as pd
 from datetime import timedelta
 
-def generate_accounts(config, golden_clients, rngs):
+def generate_accounts(config, golden_clients, rngs, start_number=1):
     fake = rngs["faker"]
     rng = rngs["python"]
 
-    client_count = config["synthetic_data"]["scale"]["clients"]
 
     # clients can't be empty
     if golden_clients.empty:
@@ -37,7 +36,7 @@ def generate_accounts(config, golden_clients, rngs):
 
     accounts = []
 
-    account_number = 1
+    account_number = start_number
     
     # for each client
     for _, client in golden_clients.iterrows():
@@ -160,14 +159,7 @@ def generate_account_owners(config, accounts, golden_clients, households, rngs):
         primary_owner = account["golden_client_id"]
         household_id = client_households[primary_owner]
 
-        other_members = [
-            client_id
-            for client_id in household_members[household_id]
-            if client_id != primary_owner
-        ]
-
-        # adding all other members
-        # looping through each client id and adding them if they are not primary_owner
+        # Collect every other client in the primary owner's household.
         other_members = []
         for client_id in household_members[household_id]:
             if client_id != primary_owner:
@@ -355,7 +347,7 @@ def generate_holdings(config, accounts, securities, rngs):
     
 
 
-def generate_transactions(config, accounts, securities, rngs):
+def generate_transactions(config, accounts, securities, rngs, start_number=1):
     fake = rngs["faker"]
     rng = rngs["python"]
 
@@ -389,7 +381,7 @@ def generate_transactions(config, accounts, securities, rngs):
     transactions = []
 
     # Used to create a unique ID for every transaction.
-    transaction_number = 1
+    transaction_number = start_number
 
     # Generate transactions separately for each account.
     for _, account in accounts.iterrows():

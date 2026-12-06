@@ -5,11 +5,20 @@ from utilities.noise import (
     introduce_typos,
     introduce_missing_values,
     introduce_stale_contact_details,
-    introduce_duplicates
+    introduce_duplicates,
+    vary_phone_formats,
+    vary_address_format
 )
 
 
-def generate_crm_contacts(config, golden_clients, rngs):
+def generate_crm_contacts(
+    config,
+    golden_clients,
+    rngs,
+    contact_start_number=1,
+    duplicate_start_number=1,
+    orphan_start_number=1
+):
     rng = rngs["python"]
     fake = rngs["faker"]
 
@@ -27,7 +36,7 @@ def generate_crm_contacts(config, golden_clients, rngs):
     for number, (_, client) in enumerate(golden_clients.iterrows(), start=1):
 
         # Assign a CRM-specific ID instead of reusing the golden client ID.
-        contact_id = f"CRM{number:08d}"
+        contact_id = f"CRM{contact_start_number + number - 1:08d}"
 
         # Store DOB as a string because the CRM source contains raw date strings
         # Randomly vary the format to simulate inconsistent source data
@@ -131,7 +140,8 @@ def generate_crm_contacts(config, golden_clients, rngs):
         noise_rates["crm_duplicates"],
         rngs,
         "contact_id",
-        "CRM_DUP"
+        "CRM_DUP",
+        start_number=duplicate_start_number
     )
 
     # Generate additional CRM prospects who do not have an existing
@@ -151,7 +161,7 @@ def generate_crm_contacts(config, golden_clients, rngs):
 
         # Orphan prospects have their own CRM IDs but no golden client ID.
         orphan_contact = {
-            "contact_id": f"CRM_ORPHAN{number + 1:06d}",
+            "contact_id": f"CRM_ORPHAN{orphan_start_number + number:06d}",
             "golden_client_id": None,
             "first_name": fake.first_name(),
             "middle_name": fake.first_name(),
@@ -179,9 +189,25 @@ def generate_crm_contacts(config, golden_clients, rngs):
         ignore_index=True
     )
 
+    # Apply contact-format noise after combining regular contacts and orphan
+    # prospects so both types of CRM records receive the same treatment.
+    contacts_df = vary_phone_formats(
+        contacts_df,
+        "phone",
+        noise_rates["phone_format_variations"],
+        rngs
+    )
+
+    contacts_df = vary_address_format(
+        contacts_df,
+        "address_line1",
+        noise_rates["address_format_variations"],
+        rngs
+    )
+
     return contacts_df
 
-def generate_crm_interactions(contacts, rngs):
+def generate_crm_interactions(contacts, rngs, start_number=1):
     fake = rngs["faker"]
     rng = rngs["python"]
 
@@ -219,7 +245,7 @@ def generate_crm_interactions(contacts, rngs):
 
     # Generate interaction records for each CRM contact, including
     # duplicate contacts and orphan prospects.
-    interaction_number = 1
+    interaction_number = start_number
 
     for _, contact in contacts.iterrows():
         # for each contact get contact_id

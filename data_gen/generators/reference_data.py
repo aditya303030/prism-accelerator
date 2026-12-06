@@ -57,7 +57,7 @@ def generate_advisors(config, branches, rngs):
             "first_name": first_name,
             "last_name": last_name,
             "email": (
-                f"{first_name.lower}."
+                f"{first_name.lower()}."
                 f"{last_name.lower()}@example.com"
             ),
             # assign a random branch to id

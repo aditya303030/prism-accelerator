@@ -1,6 +1,6 @@
 import pandas as pd
 
-def generate_core_customers(golden_clients, rngs):
+def generate_core_customers(golden_clients, rngs, start_number=1):
     fake = rngs["faker"]
 
     if golden_clients.empty:
@@ -11,7 +11,7 @@ def generate_core_customers(golden_clients, rngs):
     # generate 1 core customer record for every golden client
     for number, (_, client) in enumerate(golden_clients.iterrows(), start=1):
         # assign a core-specific id instead of reusing the golden client ID
-        customer_id = f"CORE{number:08d}"
+        customer_id = f"CORE{start_number + number - 1:08d}"
 
         # create full name of the client's name fields 
         full_name = " ".join([
