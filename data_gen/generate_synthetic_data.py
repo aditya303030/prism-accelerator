@@ -75,10 +75,21 @@ def apply_client_contact_formatting(golden_clients, config, rngs):
     return golden_clients
 
 
-def _build_output_filename(table_name, source_prefix, run_timestamp):
+def _build_output_filename(
+    table_name,
+    source_prefix,
+    run_timestamp,
+    batch_id=None
+):
     """Build a unique, source-prefixed filename for one generated dataset."""
-    return f"{source_prefix}_{table_name}_{run_timestamp}.parquet"
 
+    if batch_id:
+        return (
+            f"{source_prefix}_{table_name}_{batch_id}_"
+            f"{run_timestamp}.parquet"
+        )
+
+    return f"{source_prefix}_{table_name}_{run_timestamp}.parquet"
 
 def save_dataframes(
     dataframes,
