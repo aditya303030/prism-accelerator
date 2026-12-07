@@ -1,5 +1,11 @@
 from delta.tables import DeltaTable
 from pyspark.sql import functions as F
+from pyspark.sql.types import (
+    StructType,
+    StructField,
+    StringType
+)
+
 
 
 def get_schema_registry_table_name(config):
@@ -186,3 +192,125 @@ def update_schema_registry(spark, config, dataset_name, source_schema):
 
 
 
+def register_existing_bronze_schemas(
+    spark,
+    bronze_tables,
+    registry_table
+):
+    """
+    Register schemas from existing Bronze tables without re-ingesting data.
+
+    Only missing dataset/column combinations are inserted.
+    Existing first_seen_at values are preserved.
+    """
+
+    # Audit and operational columns are not source-schema columns.
+    excluded_columns = {
+        "_ingested_at",
+        "_source_file",
+        "_batch_id",
+        "_record_hash",
+        "_rescued_data"
+    }
+
+    # Read the existing registry.
+    if not spark.catalog.tableExists(registry_table):
+        raise ValueError(
+            f"Schema registry table does not exist: {registry_table}"
+        )
+
+    registry_df = spark.table(registry_table)
+
+    for bronze_table in bronze_tables:
+
+        # Read only the table definition; no records are written or changed.
+        bronze_df = spark.table(bronze_table)
+
+        dataset_name = bronze_table.split(".")[-1]
+
+        # Extract source columns and their Spark data types.
+        schema_rows = [
+            (
+                dataset_name,
+                field.name,
+                field.dataType.simpleString()
+            )
+            for field in bronze_df.schema.fields
+            if field.name not in excluded_columns
+        ]
+
+        if not schema_rows:
+            continue
+
+        source_schema = StructType([
+            StructField("dataset_name", StringType(), False),
+            StructField("column_name", StringType(), False),
+            StructField("data_type", StringType(), False)
+        ])
+
+        source_df = spark.createDataFrame(
+            schema_rows,
+            schema=source_schema
+        ).withColumn(
+            "registered_at",
+            F.current_timestamp()
+        )
+
+        # Reject type conflicts rather than silently changing the registry.
+        conflicts = (
+            source_df.alias("source")
+            .join(
+                registry_df.alias("target"),
+                (
+                    (F.col("source.dataset_name") ==
+                     F.col("target.dataset_name")) &
+                    (F.col("source.column_name") ==
+                     F.col("target.column_name"))
+                ),
+                "inner"
+            )
+            .filter(
+                F.col("source.data_type") != F.col("target.data_type")
+            )
+        )
+
+        if conflicts.limit(1).count() > 0:
+            raise TypeError(
+                f"Existing schema registry type conflict for "
+                f"{dataset_name}"
+            )
+
+        # Insert missing columns and reactivate matching existing columns.
+        delta_registry = DeltaTable.forName(spark, registry_table)
+
+        (
+            delta_registry.alias("target")
+            .merge(
+                source_df.alias("source"),
+                """
+                target.dataset_name = source.dataset_name
+                AND target.column_name = source.column_name
+                """
+            )
+            .whenMatchedUpdate(
+                set={
+                    "last_seen_at": "source.registered_at",
+                    "is_active": "true"
+                }
+            )
+            .whenNotMatchedInsert(
+                values={
+                    "dataset_name": "source.dataset_name",
+                    "column_name": "source.column_name",
+                    "data_type": "source.data_type",
+                    "first_seen_at": "source.registered_at",
+                    "last_seen_at": "source.registered_at",
+                    "is_active": "true"
+                }
+            )
+            .execute()
+        )
+
+        print(
+            f"Registered existing Bronze schema: {dataset_name}"
+        )

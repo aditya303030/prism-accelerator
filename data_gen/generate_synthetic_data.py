@@ -4,13 +4,12 @@ from datetime import datetime
 import hashlib
 import re
 from pathlib import Path
+import pandas as pd
 
 from utilities.noise import (
     vary_phone_formats,
     vary_address_format
 )
-
-import pandas as pd
 
 from utilities.config import (
     load_config,
