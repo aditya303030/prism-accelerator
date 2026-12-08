@@ -53,8 +53,8 @@ synthetic_data:
     joint_accounts: 0.20
     dq_anomalies: 0.015
   incremental:
-    batch_size: 200
-    batch_id: "batch_003"
+    batch_size: 500
+    batch_id: "batch_004"
 
 file_naming:
   source_prefixes:
