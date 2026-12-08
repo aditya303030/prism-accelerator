@@ -33,6 +33,8 @@ ingestion:
     - ref_branch
 
 synthetic_data:
+  # Must match generate_synthetic_data.py --mode.
+  generation_mode: incremental
   seed: 42
   scale:
     clients: 10000

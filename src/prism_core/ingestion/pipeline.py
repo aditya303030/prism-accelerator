@@ -89,7 +89,7 @@ def verify_bronze_table(spark, table_name):
     }
 
 
-def ingest_dataset(spark, config, dataset_name):
+def ingest_dataset(spark, config, dataset_name, file_name_pattern):
     """
     Ingest one source dataset using Auto Loader.
 
@@ -125,7 +125,8 @@ def ingest_dataset(spark, config, dataset_name):
         spark=spark,
         dataset_name=dataset_name,
         source_path=source_path,
-        schema_location=schema_location
+        schema_location=schema_location,
+        file_name_pattern=file_name_pattern,
     )
 
     # this function needs access to the variables inside ingest_dataset function
@@ -224,7 +225,7 @@ def ingest_dataset(spark, config, dataset_name):
     return verify_bronze_table(spark, table_name)
 
 
-def run_bronze_ingestion(spark, config):
+def run_bronze_ingestion(spark, config, current_run_files):
     """
     Run Bronze ingestion for all datasets configured in dev.yml.
     Return verification results for every destination table.
@@ -238,6 +239,16 @@ def run_bronze_ingestion(spark, config):
 
     if config["ingestion"]["write_mode"] != "append":
         raise ValueError("This pipeline currently supports append mode.")
+
+    configured_mode = config.get("synthetic_data", {}).get("generation_mode")
+    selected_mode = current_run_files.get("generation_mode")
+    if configured_mode != selected_mode:
+        raise ValueError(
+            "Generation-mode mismatch: dev.yml specifies "
+            f"{configured_mode!r}, but the selected run is {selected_mode!r}."
+        )
+    if not current_run_files.get("run_timestamp"):
+        raise ValueError("The current-run selector is missing run_timestamp.")
 
     catalog = config["catalog"]
     bronze_schema = config["schemas"]["bronze"]
@@ -253,11 +264,33 @@ def run_bronze_ingestion(spark, config):
 
     results = []
 
+    patterns_by_dataset = current_run_files.get("patterns_by_dataset", {})
+
     for dataset_name in datasets:
+        file_name_pattern = patterns_by_dataset.get(dataset_name)
+
+        # Incremental generation intentionally omits selected static datasets.
+        # They are not streamed again; their existing Bronze state is verified.
+        if not file_name_pattern:
+            table_name = get_bronze_table_name(config, dataset_name)
+            if not spark.catalog.tableExists(table_name):
+                raise ValueError(
+                    f"Dataset '{dataset_name}' has no selected source file and "
+                    f"its Bronze table does not exist: {table_name}"
+                )
+            results.append(verify_bronze_table(spark, table_name))
+            logger.info(
+                "Skipping %s: no files in selected %s generation run",
+                dataset_name,
+                current_run_files.get("generation_mode"),
+            )
+            continue
+
         result = ingest_dataset(
             spark=spark,
             config=config,
-            dataset_name=dataset_name
+            dataset_name=dataset_name,
+            file_name_pattern=file_name_pattern,
         )
         results.append(result)
 
