@@ -1,299 +1,219 @@
-
+"""Auto Loader Bronze ingestion orchestration."""
 import logging
 from pyspark.sql import functions as F
 
 from prism_core.ingestion.autoloader import create_autoloader_stream
 from prism_core.ingestion.schema_validation import validate_source_schema
 from prism_core.ingestion.schema_registry import update_schema_registry
-from prism_core.ingestion.audit import (
-    add_audit_columns,
-    validate_audit_columns,
-)
+from prism_core.ingestion.audit import add_audit_columns, validate_audit_columns
 from prism_core.ingestion.writer import (
-    get_bronze_table_name,
-    write_to_delta,
-    validate_delta_table,
+    get_bronze_table_name, write_to_delta, validate_delta_table,
 )
 
 logger = logging.getLogger(__name__)
+AUDIT_COLUMNS = ("_ingested_at", "_source_file", "_batch_id", "_record_hash")
 
 
 def verify_bronze_table(spark, table_name):
-    """
-    Verify the resulting Bronze table and return basic
-    ingestion quality metrics.
-    """
-
+    """Verify whole-table Delta format and required audit columns."""
     df = spark.table(table_name)
+    missing = [c for c in AUDIT_COLUMNS if c not in df.columns]
+    if missing:
+        raise ValueError(f"{table_name} is missing audit columns: {missing}")
 
-    audit_columns = [
-        "_ingested_at",
-        "_source_file",
-        "_batch_id",
-        "_record_hash"
-    ]
-
-    # calculates the total number of records in your DataFrame
-    # and the number of null values in each audit column.
-    # It then stores those metrics in a Python dictionary
     metrics = df.agg(
         F.count("*").alias("total_records"),
         *[
-            # counts all the null values in each audit column
             F.coalesce(
-                F.sum(
-                    F.when(F.col(column).isNull(), 1).otherwise(0)
-                ),
-                F.lit(0)
-            ).alias(f"null_{column}")
-            for column in audit_columns
+                F.sum(F.when(F.col(c).isNull(), 1).otherwise(0)), F.lit(0)
+            ).alias(f"null_{c}")
+            for c in AUDIT_COLUMNS
         ],
-        # counts non null values in _resucued_data column
         *(
-            [
-                F.coalesce(
-                    F.sum(
-                        F.when(F.col("_rescued_data").isNotNull(), 1)
-                        .otherwise(0)
-                    ),
-                    F.lit(0)
-                ).alias("rescued_records")
-            ]
-            if "_rescued_data" in df.columns
-            else []
-        )
+            [F.coalesce(
+                F.sum(F.when(F.col("_rescued_data").isNotNull(), 1).otherwise(0)),
+                F.lit(0),
+            ).alias("rescued_records")]
+            if "_rescued_data" in df.columns else []
+        ),
     ).first().asDict()
 
-    # return a key value pair of column and number of null values in that column
-    # by looping through all columns and checking the null counts
-    invalid_nulls = {
-        column: metrics[f"null_{column}"]
-        for column in audit_columns
-        if metrics[f"null_{column}"] != 0
-    }
+    invalid = {c: metrics[f"null_{c}"] for c in AUDIT_COLUMNS if metrics[f"null_{c}"]}
+    if invalid:
+        raise ValueError(f"Audit validation failed for {table_name}: {invalid}")
 
-    # if there are any nulls throw an error
-    if invalid_nulls:
-        raise ValueError(
-            f"Audit validation failed for {table_name}: {invalid_nulls}"
-        )
-
-    table_details = validate_delta_table(spark, table_name)
-
+    details = validate_delta_table(spark, table_name)
     return {
         "table_name": table_name,
         "total_records": metrics["total_records"],
         "rescued_records": metrics.get("rescued_records", 0),
-        "format": table_details["format"],
+        "format": details["format"],
         "audit_columns_valid": True,
     }
 
 
-def ingest_dataset(spark, config, dataset_name, file_name_pattern):
-    """
-    Ingest one source dataset using Auto Loader.
-
-    Processing order:
-    1. Discover and read Parquet files.
-    2. Validate the source schema.
-    3. Add audit columns.
-    4. Validate audit columns.
-    5. Write the micro-batch to Delta.
-    6. Update the schema registry after a successful Bronze write.
-    """
-
-    landing_zone = config["storage"]["landing_zone"]
-    source_subdirectory = config["ingestion"]["source_subdirectory"]
-
-    source_path = (
-        f"{landing_zone}/{source_subdirectory}/{dataset_name}"
+def verify_bronze_batch(spark, config, dataset_name, logical_batch_id):
+    """Return counts and audit metrics for one logical generator batch."""
+    table = get_bronze_table_name(config, dataset_name)
+    if not spark.catalog.tableExists(table):
+        raise ValueError(f"Bronze table does not exist: {table}")
+    df = spark.table(table)
+    batch_value = f"{dataset_name}-{logical_batch_id}"
+    batch_df = df.filter(F.col("_batch_id") == batch_value)
+    rescued = (
+        batch_df.filter(F.col("_rescued_data").isNotNull()).count()
+        if "_rescued_data" in batch_df.columns else 0
     )
+    nulls = batch_df.agg(*[
+        F.coalesce(
+            F.sum(F.when(F.col(c).isNull(), 1).otherwise(0)), F.lit(0)
+        ).alias(c)
+        for c in AUDIT_COLUMNS
+    ]).first().asDict()
+    invalid = {k: v for k, v in nulls.items() if v}
+    if invalid:
+        raise ValueError(f"{dataset_name}: null audit values for {batch_value}: {invalid}")
+    return {
+        "dataset": dataset_name,
+        "table_name": table,
+        "logical_batch_id": logical_batch_id,
+        "batch_id_value": batch_value,
+        "batch_records": batch_df.count(),
+        "rescued_records": rescued,
+        "audit_columns_valid": True,
+    }
 
-    schema_location = (
-        f"{config['storage']['schema_location_base']}/{dataset_name}"
-    )
 
-    checkpoint_location = (
-        f"{config['storage']['checkpoint_base']}/{dataset_name}"
-    )
-
+def ingest_dataset(
+    spark, config, dataset_name, file_name_pattern, logical_batch_id=None
+):
+    """Ingest one dataset, then register its schema after a successful write."""
+    landing = config["storage"]["landing_zone"]
+    subdir = config["ingestion"]["source_subdirectory"]
+    source_path = f"{landing}/{subdir}/{dataset_name}"
+    schema_path = f"{config['storage']['schema_location_base']}/{dataset_name}"
+    checkpoint_path = f"{config['storage']['checkpoint_base']}/{dataset_name}"
+    logical_batch_id = logical_batch_id or f"manual_{dataset_name}"
     table_name = get_bronze_table_name(config, dataset_name)
 
-    logger.info("Starting ingestion for %s", dataset_name)
-
-    source_stream = create_autoloader_stream(
+    stream = create_autoloader_stream(
         spark=spark,
         dataset_name=dataset_name,
         source_path=source_path,
-        schema_location=schema_location,
+        schema_location=schema_path,
         file_name_pattern=file_name_pattern,
     )
 
-    # this function needs access to the variables inside ingest_dataset function
-    # that's why it is inside ingest_dataset function
-    # this validates, enriches, and writes one auto loader micro-batch
     def process_micro_batch(batch_df, micro_batch_id):
-        """
-        Validate, enrich, and write one Auto Loader micro-batch.
-        """
-
         if batch_df.isEmpty():
-            logger.info(
-                "No records found in micro-batch %s for %s",
-                micro_batch_id,
-                dataset_name
-            )
+            logger.info("Empty micro-batch %s for %s", micro_batch_id, dataset_name)
             return
 
-        # validate source schema against the schema registry
-        # spark and config are passed because validation retrieves
-        # the previously registered schema from the registry table
         schema_report = validate_source_schema(
-            df=batch_df,
-            dataset_name=dataset_name,
-            spark=spark,
-            config=config,
+            df=batch_df, dataset_name=dataset_name, spark=spark, config=config
         )
+        logger.info("Schema validation for %s: %s", dataset_name, schema_report)
 
-        # log the detected schema changes for monitoring
-        logger.info(
-            "Schema validation report for %s: %s",
-            dataset_name,
-            schema_report
-        )
-
-        # Check whether Auto Loader rescued any data.
         if "_rescued_data" in batch_df.columns:
-            rescued_count = (
-                batch_df
-                .filter(F.col("_rescued_data").isNotNull())
-                .count()
-            )
-
-            if rescued_count > 0:
+            rescued_count = batch_df.filter(
+                F.col("_rescued_data").isNotNull()
+            ).count()
+            if rescued_count:
                 logger.warning(
-                    "%s records contain rescued data for %s",
-                    rescued_count,
-                    dataset_name
+                    "%s rescued rows detected for %s", rescued_count, dataset_name
                 )
 
-        # validate source schema and add audit columns
-        audited_df = add_audit_columns(
+        audited = add_audit_columns(
             df=batch_df,
             dataset_name=dataset_name,
-            batch_id=micro_batch_id
+            batch_id=logical_batch_id,
         )
-
-        # validate audited columns and write to delta tables
-        validate_audit_columns(audited_df)
+        validate_audit_columns(audited)
 
         write_to_delta(
-            df=audited_df,
+            df=audited,
             config=config,
             dataset_name=dataset_name,
-            micro_batch_id=micro_batch_id
+            micro_batch_id=micro_batch_id,
+            logical_batch_id=logical_batch_id,
         )
 
-        # update the schema registry only after the Bronze write succeeds
-        # this records newly discovered columns and updates their metadata
+        # This update is deliberately after the successful Bronze Delta write.
         update_schema_registry(
             spark=spark,
             config=config,
             dataset_name=dataset_name,
             source_schema=batch_df.schema,
         )
-
         logger.info(
-            "Successfully wrote micro-batch %s for %s",
-            micro_batch_id,
-            dataset_name
+            "Wrote micro-batch %s for %s (generator batch %s)",
+            micro_batch_id, dataset_name, logical_batch_id,
         )
 
-    # this configures and starts our Databricks Structured Streaming pipeline using Auto Loader
     query = (
-        source_stream.writeStream
+        stream.writeStream
         .foreachBatch(process_micro_batch)
-        .option("checkpointLocation", checkpoint_location)
+        .option("checkpointLocation", checkpoint_path)
         .trigger(availableNow=True)
         .start()
     )
-
     query.awaitTermination()
-
-    logger.info("Completed ingestion for %s", dataset_name)
-
     return verify_bronze_table(spark, table_name)
 
 
 def run_bronze_ingestion(spark, config, current_run_files):
-    """
-    Run Bronze ingestion for all datasets configured in dev.yml.
-    Return verification results for every destination table.
-    """
-
+    """Ingest the exact run selected by source_files.discover_current_run_files."""
     if config["ingestion"]["file_format"].lower() != "parquet":
-        raise ValueError("This ingestion pipeline expects Parquet files.")
-
+        raise ValueError("This pipeline expects Parquet files.")
     if config["ingestion"]["trigger"] != "availableNow":
         raise ValueError("This pipeline currently supports availableNow.")
-
     if config["ingestion"]["write_mode"] != "append":
         raise ValueError("This pipeline currently supports append mode.")
 
-    configured_mode = config.get("synthetic_data", {}).get("generation_mode")
-    selected_mode = current_run_files.get("generation_mode")
-    if configured_mode != selected_mode:
-        raise ValueError(
-            "Generation-mode mismatch: dev.yml specifies "
-            f"{configured_mode!r}, but the selected run is {selected_mode!r}."
-        )
+    mode = current_run_files.get("generation_mode")
+    logical_id = current_run_files.get("logical_batch_id")
+    if mode not in {"full", "incremental"} or not logical_id:
+        raise ValueError("Selected run must include generation_mode and logical_batch_id.")
     if not current_run_files.get("run_timestamp"):
-        raise ValueError("The current-run selector is missing run_timestamp.")
+        raise ValueError("Selected run is missing run_timestamp.")
 
-    catalog = config["catalog"]
-    bronze_schema = config["schemas"]["bronze"]
-
-    # confirm that the destination catalog and schema exist
-    # check if catalog.schema exists
+    catalog, bronze_schema = config["catalog"], config["schemas"]["bronze"]
     if not spark.catalog.databaseExists(f"{catalog}.{bronze_schema}"):
-        raise ValueError(
-            f"Destination schema does not exists: {catalog}.{bronze_schema}"
-        )
-
-    datasets = config["ingestion"]["source_datasets"]
+        raise ValueError(f"Destination schema does not exist: {catalog}.{bronze_schema}")
 
     results = []
-
-    patterns_by_dataset = current_run_files.get("patterns_by_dataset", {})
-
-    for dataset_name in datasets:
-        file_name_pattern = patterns_by_dataset.get(dataset_name)
-
-        # Incremental generation intentionally omits selected static datasets.
-        # They are not streamed again; their existing Bronze state is verified.
-        if not file_name_pattern:
-            table_name = get_bronze_table_name(config, dataset_name)
-            if not spark.catalog.tableExists(table_name):
-                raise ValueError(
-                    f"Dataset '{dataset_name}' has no selected source file and "
-                    f"its Bronze table does not exist: {table_name}"
-                )
-            results.append(verify_bronze_table(spark, table_name))
-            logger.info(
-                "Skipping %s: no files in selected %s generation run",
-                dataset_name,
-                current_run_files.get("generation_mode"),
-            )
-            continue
+    patterns = current_run_files.get("patterns_by_dataset", {})
+    for dataset in config["ingestion"]["source_datasets"]:
+        pattern = patterns.get(dataset)
+        if not pattern:
+            table = get_bronze_table_name(config, dataset)
+            if mode == "incremental":
+                if not spark.catalog.tableExists(table):
+                    raise ValueError(
+                        f"{dataset} has no selected file and no existing Bronze table: {table}"
+                    )
+                results.append({
+                    "dataset": dataset,
+                    "table_name": table,
+                    "status": "SKIPPED_NO_NEW_SOURCE_FILES",
+                    "logical_batch_id": logical_id,
+                })
+                continue
+            raise ValueError(f"Full run has no source pattern for {dataset}.")
 
         result = ingest_dataset(
             spark=spark,
             config=config,
-            dataset_name=dataset_name,
-            file_name_pattern=file_name_pattern,
+            dataset_name=dataset,
+            file_name_pattern=pattern,
+            logical_batch_id=logical_id,
         )
+        result.update({
+            "dataset": dataset,
+            "status": "INGESTED",
+            "logical_batch_id": logical_id,
+        })
         results.append(result)
 
-    logger.info("Bronze ingestion completed for all datasets.")
-
+    logger.info("Bronze ingestion completed for %s", logical_id)
     return results
