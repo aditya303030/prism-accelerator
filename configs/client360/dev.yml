@@ -54,7 +54,7 @@ synthetic_data:
     dq_anomalies: 0.015
   incremental:
     batch_size: 500
-    batch_id: "batch_004"
+    batch_id: "batch_005"
 
 file_naming:
   source_prefixes:
