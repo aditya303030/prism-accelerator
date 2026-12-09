@@ -134,7 +134,12 @@ def save_dataframes(
         if output_path.exists():
             raise FileExistsError(f"Output file already exists: {output_path}")
 
-        dataframe.to_parquet(output_path, index=False)
+        dataframe.to_parquet(
+            output_path,
+            engine="pyarrow",
+            index=False,
+            coerce_timestamps="us"
+        )            
 
         print(
             f"Saved {table_name}: "
@@ -688,7 +693,9 @@ def save_incremental_dataframes(
 
             dataframes[table_name].to_parquet(
                 temporary_path,
-                index=False
+                engine="pyarrow",
+                index=False,
+                coerce_timestamps="us"
             )
 
             temporary_path.replace(output_path)
