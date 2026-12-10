@@ -1,0 +1,67 @@
+resources:
+  jobs:
+    bronze_ingestion_prism:
+      name: bronze_ingestion_prism
+      tasks:
+        - task_key: generate_synthetic_data
+          disabled: false
+          email_notifications: {}
+          environment_key: generate_synthetic_data_environment
+          run_if: ALL_SUCCESS
+          spark_python_task:
+            parameters:
+              - --config
+              - /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/configs/client360/dev.yml
+              - --mode
+              - incremental
+            python_file: /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/data_gen/generate_synthetic_data.py
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: bronze_pre_ingestion_validation
+          depends_on:
+            - task_key: generate_synthetic_data
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../notebooks/production/bronze_pre_ingestion_validation.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: bronze_ingestion
+          depends_on:
+            - task_key: bronze_pre_ingestion_validation
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../notebooks/production/bronze_ingestion.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+          webhook_notifications: {}
+        - task_key: bronze_post_ingestion_validation
+          depends_on:
+            - task_key: bronze_ingestion
+          disabled: false
+          email_notifications: {}
+          notebook_task:
+            notebook_path: ../notebooks/production/bronze_post_ingestion_validation.ipynb
+            source: WORKSPACE
+          run_if: ALL_SUCCESS
+          timeout_seconds: 0
+      email_notifications:
+        no_alert_for_skipped_runs: false
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "5"
+        - environment_key: generate_synthetic_data_environment
+          spec:
+            project_environment: /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/pyproject.toml
+      max_concurrent_runs: 1
+      parent_path: /Workspace/Users/adityarajsharma3030@gmail.com
+      performance_target: PERFORMANCE_OPTIMIZED
+      queue:
+        enabled: true
+      timeout_seconds: 0
+      webhook_notifications: {}
