@@ -1,77 +1,113 @@
 import pandas as pd
 import string
 
-def generate_branches(config, rngs):
-    fake = rngs["faker"]
 
-    # gets branch count from the dev.yml file
+# Census Bureau regions for the 50 U.S. states and District of Columbia.
+# State abbreviations are used because Faker generates state_abbr values.
+STATE_REGIONS = {
+    # Northeast
+    "CT": "Northeast", "ME": "Northeast", "MA": "Northeast",
+    "NH": "Northeast", "RI": "Northeast", "VT": "Northeast",
+    "NJ": "Northeast", "NY": "Northeast", "PA": "Northeast",
+    # Midwest
+    "IL": "Midwest", "IN": "Midwest", "MI": "Midwest",
+    "OH": "Midwest", "WI": "Midwest", "IA": "Midwest",
+    "KS": "Midwest", "MN": "Midwest", "MO": "Midwest",
+    "NE": "Midwest", "ND": "Midwest", "SD": "Midwest",
+    # South
+    "DE": "South", "FL": "South", "GA": "South",
+    "MD": "South", "NC": "South", "SC": "South",
+    "VA": "South", "DC": "South", "WV": "South",
+    "AL": "South", "KY": "South", "MS": "South",
+    "TN": "South", "AR": "South", "LA": "South",
+    "OK": "South", "TX": "South",
+    # West
+    "AZ": "West", "CO": "West", "ID": "West",
+    "MT": "West", "NV": "West", "NM": "West",
+    "UT": "West", "WY": "West", "AK": "West",
+    "CA": "West", "HI": "West", "OR": "West",
+    "WA": "West",
+    # Territories
+    "MH": "Territories", "VI": "Territories"
+}
+
+
+def generate_branches(config, rngs):
+    """Generate branches with the expected source columns and Census region."""
+    fake = rngs["faker"]
     branch_count = config["synthetic_data"]["scale"]["branches"]
 
     branches = []
 
     for number in range(branch_count):
-        # generate a branch_id
         branch_id = f"BR{number + 1:03d}"
 
-        # creates a fake branch
-        branch = {
+        # Select only states represented in STATE_REGIONS so every branch
+        # receives a valid region (Faker can otherwise return territories).
+        state = rngs["python"].choice(tuple(STATE_REGIONS.keys()))
+        city = fake.city()
+
+        branches.append({
             "branch_id": branch_id,
-            "branch_name": f"{fake.city()} Wealth Management",
-            "city": fake.city(),
-            "state": fake.state_abbr(),
-            "zip_code": fake.zipcode()
-        }
+            "branch_name": f"{city} Wealth Management",
+            "region": STATE_REGIONS[state],
+            "city": city,
+            "state": state,
+            "zip_code": fake.zipcode(),
+        })
 
-        branches.append(branch)
-
-    return pd.DataFrame(branches)
+    return pd.DataFrame(
+        branches,
+        columns=[
+            "branch_id", "branch_name", "region", "city",
+            "state", "zip_code"
+        ]
+    )
 
 
 def generate_advisors(config, branches, rngs):
-
+    """Generate advisors while retaining name components and full name."""
     fake = rngs["faker"]
     rng = rngs["python"]
-
     advisor_count = config["synthetic_data"]["scale"]["advisors"]
 
-    # advisors need branches
     if branches.empty:
         raise ValueError("Cannot generate advisors without branches")
-    
+
     branch_ids = list(branches["branch_id"])
-
-    employment_statuses = ["Active", "Active", "Active", "Inactive"]
-
+    statuses = ["Active", "Active", "Active", "Inactive"]
     advisors = []
 
     for number in range(advisor_count):
-
-        # create an advisor_id
         advisor_id = f"ADV{number + 1:03d}"
-
         first_name = fake.first_name()
         last_name = fake.last_name()
 
-        advisor = {
+        advisors.append({
             "advisor_id": advisor_id,
             "first_name": first_name,
             "last_name": last_name,
+            "full_name": f"{first_name} {last_name}",
             "email": (
                 f"{first_name.lower()}."
                 f"{last_name.lower()}@example.com"
             ),
-            # assign a random branch to id
             "branch_id": rng.choice(branch_ids),
             "hire_date": fake.date_between(
                 start_date="-30y",
                 end_date="today"
             ),
-            "employment_status": rng.choice(employment_statuses)
-        }
+            "employment_status": rng.choice(statuses),
+        })
 
-        advisors.append(advisor)
-    
-    return pd.DataFrame(advisors)
+    return pd.DataFrame(
+        advisors,
+        columns=[
+            "advisor_id", "first_name", "last_name", "full_name",
+            "email", "branch_id", "hire_date", "employment_status"
+        ]
+    )
+
 
 # generate a synthetic reference dataset of investment securities
 def generate_securities(config, rngs):
