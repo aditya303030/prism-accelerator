@@ -20,6 +20,8 @@ def _completed_manifest(dbutils, landing_zone, batch_id):
         manifest = json.loads(dbutils.fs.head(path, 1024 * 1024))
     except Exception as exc:
         raise FileNotFoundError(f"Cannot read batch manifest: {path}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError(f"Manifest is not a JSON object: {path}")
     if manifest.get("batch_id") != batch_id:
         raise ValueError(f"Manifest batch ID does not match {batch_id!r}.")
     if manifest.get("status") != "completed":
@@ -31,14 +33,54 @@ def _completed_manifest(dbutils, landing_zone, batch_id):
     return manifest
 
 
+def _latest_completed_manifest(dbutils, landing_zone):
+    """Return the most recent completed batch manifest.
+
+    Used when no explicit batch_id is supplied. The generator auto-generates
+    timestamp-based batch IDs, so the notebook tasks discover the batch that
+    the generator task just wrote in the same job run.
+    """
+    folder = f"{landing_zone.rstrip('/')}/_private/_batch_manifest"
+    try:
+        entries = dbutils.fs.ls(folder)
+    except Exception as exc:
+        raise FileNotFoundError(f"Cannot list batch manifests: {folder}") from exc
+
+    json_files = [f for f in entries if f.name.endswith(".json")]
+    if not json_files:
+        raise FileNotFoundError(f"No batch manifests found under: {folder}")
+
+    # Newest first; name as tiebreaker (batch names embed timestamps)
+    json_files.sort(key=lambda f: (f.modificationTime, f.name), reverse=True)
+
+    for item in json_files:
+        # Use FileInfo.path directly (works for both dbfs:/ and /Volumes/... forms)
+        path = item.path
+        try:
+            manifest = json.loads(dbutils.fs.head(path, 1024 * 1024))
+        except Exception:
+            continue
+        if not isinstance(manifest, dict):
+            continue
+        if (
+            manifest.get("status") == "completed"
+            and manifest.get("batch_id")
+            and manifest.get("run_timestamp")
+        ):
+            return manifest
+
+    raise FileNotFoundError(f"No completed batch manifest found under: {folder}")
+
+
 def discover_current_run_files(
     dbutils, config, generation_mode=None, batch_id=None,
     static_datasets=STATIC_INCREMENTAL_DATASETS,
 ):
     """Return selected file paths and Auto Loader glob patterns for one run.
 
-    Explicit Job parameters take precedence over dev.yml. Incremental runs
-    must have a completed generator manifest.
+    Explicit batch_id (widget / job parameter) wins. If batch_id is None in
+    incremental mode, the latest completed manifest is discovered
+    automatically, matching the generator's auto-timestamp batch IDs.
     """
     synthetic = config.get("synthetic_data", {})
     mode = generation_mode or synthetic.get("generation_mode")
@@ -51,10 +93,12 @@ def discover_current_run_files(
 
     if mode == "incremental":
         if batch_id is None:
-            batch_id = synthetic.get("incremental", {}).get("batch_id")
+            manifest = _latest_completed_manifest(dbutils, landing)
+            batch_id = manifest["batch_id"]
+        else:
+            manifest = _completed_manifest(dbutils, landing, batch_id)
         if not isinstance(batch_id, str) or not _BATCH_ID.fullmatch(batch_id):
-            raise ValueError("Incremental mode requires a valid batch_id.")
-        manifest = _completed_manifest(dbutils, landing, batch_id)
+            raise ValueError(f"Invalid batch_id: {batch_id!r}")
     else:
         batch_id, manifest = None, None
 

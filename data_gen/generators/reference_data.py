@@ -40,7 +40,7 @@ def generate_branches(config, rngs):
     branches = []
 
     for number in range(branch_count):
-        branch_id = f"BR{number + 1:03d}"
+        branch_id = f"BR{number + 1:08d}"
 
         # Select only states represented in STATE_REGIONS so every branch
         # receives a valid region (Faker can otherwise return territories).
@@ -79,7 +79,7 @@ def generate_advisors(config, branches, rngs):
     advisors = []
 
     for number in range(advisor_count):
-        advisor_id = f"ADV{number + 1:03d}"
+        advisor_id = f"ADV{number + 1:08d}"
         first_name = fake.first_name()
         last_name = fake.last_name()
 
@@ -109,106 +109,60 @@ def generate_advisors(config, branches, rngs):
     )
 
 
-# generate a synthetic reference dataset of investment securities
 def generate_securities(config, rngs):
     fake = rngs["faker"]
     rng = rngs["python"]
 
     security_count = config["synthetic_data"]["scale"]["securities"]
 
-    # probability of each security belonging to a particular asset class
+    # Canonical uppercase asset classes (per data dictionary)
     asset_class_weights = {
-        "Equity": 0.50,
-        "Fixed Income": 0.30,
-        "Cash": 0.05,
-        "Alternatives": 0.15
+        "EQUITY": 0.50,
+        "FIXED_INCOME": 0.30,
+        "CASH": 0.05,
+        "ALT": 0.15,
     }
 
-    asset_classes = list(asset_class_weights.keys()) # possible asset classes
-    asset_weights = list(asset_class_weights.values()) # probability associated with each class
+    asset_classes = list(asset_class_weights.keys())
+    asset_weights = list(asset_class_weights.values())
 
-    # possible equity sectors
     equity_sectors = [
-        "Technology",
-        "Healthcare",
-        "Financials",
-        "Consumer Discretionary",
-        "Consumer Staples",
-        "Energy",
-        "Industrials",
-        "Materials",
-        "Utilities",
-        "Real Estate",
-        "Communication Services"
+        "Technology", "Healthcare", "Financials",
+        "Consumer Discretionary", "Consumer Staples", "Energy",
+        "Industrials", "Materials", "Utilities",
+        "Real Estate", "Communication Services"
     ]
 
-    # security list and ticker tracker
-    securities = [] # stores the dictionaries representing each generated security
-    used_tickers = set() # tracks tickers already assigned
-
+    securities = []
+    used_tickers = set()
     currencies = ["USD", "EUR", "GBP", "CAD"]
 
-    # generates the requested number of securities
     for number in range(security_count):
-        security_id = f"SEC{number + 1:03d}"
-        
-        # generating a unique 4 letter uppercase ticker
+        security_id = f"SEC{number + 1:08d}"
+
         ticker = ""
-
         while not ticker or ticker in used_tickers:
-            ticker = "".join(
-                rng.choices(string.ascii_uppercase, k=4)
-            )
-
-        # add the tickers to the set of previously used tickers
+            ticker = "".join(rng.choices(string.ascii_uppercase, k=4))
         used_tickers.add(ticker)
 
-        # randomly selecting an asset class using the defined probabilities. 
-        # k=1 selects 1 item and [0] indexing selects that item from the list
-        asset_class = rng.choices(
-            asset_classes,
-            weights=asset_weights,
-            k=1
-        )[0]
+        asset_class = rng.choices(asset_classes, weights=asset_weights, k=1)[0]
 
-        # generating a random company name + Common Stock.
-        if asset_class == "Equity":
+        if asset_class == "EQUITY":
             security_name = f"{fake.company()} Common Stock"
-            # random equity sector assigned
             sector = rng.choice(equity_sectors)
-
-        # Generate a fictional company + Bond.
-        elif asset_class == "Fixed Income":
+        elif asset_class == "FIXED_INCOME":
             security_name = f"{fake.company()} Bond"
-
-            # Randomly classify the bond from the choices:
-            # 1. Government, 2. Corporate, 3. Municipal
-            sector = rng.choice([
-                "Government",
-                "Corporate",
-                "Municipal"
-            ])
-        
-        # generating a random company name + Money Market Fund.
-        elif asset_class == "Cash":
+            sector = rng.choice(["Government", "Corporate", "Municipal"])
+        elif asset_class == "CASH":
             security_name = f"{fake.company()} Money Market Fund"
-            # cash and equivalent securities use this sector
             sector = "Cash & Equivalents"
-
-        # this generates a fictional alternative investment fund name
-        else:
+        else:  # ALT
             security_name = f"{fake.company()} Alternative Fund"
-
-            # Randomly classify the alternative investment.
             sector = rng.choice([
-                "Private Equity",
-                "Real Assets",
-                "Hedge Funds",
-                "Commodities"
+                "Private Equity", "Real Assets", "Hedge Funds", "Commodities"
             ])
 
-        # this creates a dictionary containing all the attributes of this security generated above
-        security = {
+        securities.append({
             "security_id": security_id,
             "ticker": ticker,
             "cusip": f"SYN{number + 1:06d}",
@@ -216,9 +170,6 @@ def generate_securities(config, rngs):
             "asset_class": asset_class,
             "sector": sector,
             "currency": rng.choice(currencies)
-        }
+        })
 
-        # add the security record to the list.
-        securities.append(security)
-        
     return pd.DataFrame(securities)

@@ -2,6 +2,40 @@ import pandas as pd
 import re
 
 
+NICKNAME_MAP = {
+    "Robert": ["Bob", "Rob", "Bobby"],
+    "William": ["Will", "Bill", "Billy"],
+    "James": ["Jim", "Jimmy"],
+    "Richard": ["Rick", "Rich"],
+    "Michael": ["Mike", "Mikey"],
+    "Elizabeth": ["Liz", "Beth", "Lizzie"],
+    "Jennifer": ["Jen", "Jenny"],
+    "Katherine": ["Kate", "Kathy", "Katie"],
+    "Margaret": ["Maggie", "Meg", "Peggy"],
+    "Patricia": ["Pat", "Patty", "Trish"],
+    "Thomas": ["Tom", "Tommy"],
+    "Charles": ["Charlie", "Chuck"],
+    "Joseph": ["Joe", "Joey"],
+    "Daniel": ["Dan", "Danny"],
+    "Anthony": ["Tony"],
+    "Christopher": ["Chris"],
+    "Matthew": ["Matt"],
+    "Benjamin": ["Ben", "Benny"],
+    "Nicholas": ["Nick", "Nicky"],
+    "Alexander": ["Alex"],
+    "Samuel": ["Sam", "Sammy"],
+    "Andrew": ["Andy", "Drew"],
+    "Jonathan": ["Jon", "Johnny"],
+    "Rebecca": ["Becky"],
+    "Susan": ["Sue", "Susie"],
+    "Deborah": ["Deb", "Debbie"],
+    "Dorothy": ["Dot", "Dottie"],
+    "Catherine": ["Cathy", "Cat"],
+    "Stephanie": ["Steph"],
+    "Christina": ["Chris", "Tina"]
+}
+
+
 def _get_rng(rngs):
     return rngs["python"]
 
@@ -10,35 +44,24 @@ def _get_sample_indices(df, rate, rng):
     if not 0 <= rate <= 1:
         raise ValueError("Noise rate must be in between 0 and 1")
 
-    # size of the noisy data
     sample_size = round(len(df) * rate)
-
-    # returns a subset of df (number of rows = sample_size) and that will be
-    # used to create noise in the data
     return rng.sample(list(df.index), sample_size)
 
 
-# introducing typos in the synthetic data
 def introduce_typos(df, column, rate, rngs):
     df = df.copy()
     rng = _get_rng(rngs)
 
-    # get the indexes to add noise to
     indices = _get_sample_indices(df, rate, rng)
 
     for index in indices:
-        # get value from a particular index and column
-        # check if its a string or if it is a single character and if it is, continue
         value = df.at[index, column]
         if not isinstance(value, str) or len(value) < 2:
             continue
 
-        # find a random position to replace and
-        # find a random character to replace it with
         position = rng.randint(0, len(value) - 1)
         replacement = rng.choice("abcdefghijklmnopqrstuvwxyz")
 
-        # replace the selected character in that record
         df.at[index, column] = (
             value[:position] + replacement + value[position + 1:]
         )
@@ -50,69 +73,49 @@ def apply_nicknames(df, column, rate, rngs):
     df = df.copy()
     rng = _get_rng(rngs)
 
-    nickname_map = {
-        "Robert": ["Bob", "Rob", "Bobby"],
-        "William": ["Will", "Bill", "Billy"],
-        "James": ["Jim", "Jimmy"],
-        "Richard": ["Rick", "Rich"],
-        "Michael": ["Mike", "Mikey"],
-        "Elizabeth": ["Liz", "Beth", "Lizzie"],
-        "Jennifer": ["Jen", "Jenny"],
-        "Katherine": ["Kate", "Kathy", "Katie"],
-        "Margaret": ["Maggie", "Meg", "Peggy"],
-        "Patricia": ["Pat", "Patty", "Trish"],
-        "Thomas": ["Tom", "Tommy"],
-        "Charles": ["Charlie", "Chuck"],
-        "Joseph": ["Joe", "Joey"],
-        "Daniel": ["Dan", "Danny"],
-        "Anthony": ["Tony"],
-        "Christopher": ["Chris"],
-        "Matthew": ["Matt"],
-        "Benjamin": ["Ben", "Benny"],
-        "Nicholas": ["Nick", "Nicky"],
-        "Alexander": ["Alex"],
-        "Samuel": ["Sam", "Sammy"],
-        "Andrew": ["Andy", "Drew"],
-        "Jonathan": ["Jon", "Johnny"],
-        "Rebecca": ["Becky"],
-        "Susan": ["Sue", "Susie"],
-        "Deborah": ["Deb", "Debbie"],
-        "Dorothy": ["Dot", "Dottie"],
-        "Catherine": ["Cathy", "Cat"],
-        "Stephanie": ["Steph"],
-        "Christina": ["Chris", "Tina"]
-    }
-
     eligible_indices = []
-
     for index in df.index:
-        # select a particular record
         value = df.at[index, column]
         if not isinstance(value, str):
             continue
-
-        if value not in nickname_map:
+        if value not in NICKNAME_MAP:
             continue
-
-        # getting all indexes to change name to nickname
         eligible_indices.append(index)
 
     sample_size = round(len(df) * rate)
-
-    # sample size from rate can't be greater than the number of eligible indices
     sample_size = min(sample_size, len(eligible_indices))
 
-    # from eligible_indices list, it picks out sample_size number of indices
     indices = rng.sample(eligible_indices, sample_size)
 
     for index in indices:
         value = df.at[index, column]
-
-        # picks a random nickname for that name
-        nickname = rng.choice(nickname_map[value])
-
-        # assigns that nickname to the df
+        nickname = rng.choice(NICKNAME_MAP[value])
         df.at[index, column] = nickname
+
+    return df
+
+
+def introduce_name_variations(df, column, rate, rngs):
+    """Sample `rate` of rows once; each selected row becomes nickname (if
+    eligible) OR typo. Total modified fraction = exactly `rate`."""
+    df = df.copy()
+    rng = _get_rng(rngs)
+    indices = _get_sample_indices(df, rate, rng)
+
+    for index in indices:
+        value = df.at[index, column]
+        if not isinstance(value, str) or len(value) < 2:
+            continue
+
+        if value in NICKNAME_MAP and rng.random() < 0.5:
+            df.at[index, column] = rng.choice(NICKNAME_MAP[value])
+        else:
+            position = rng.randint(0, len(value) - 1)
+            df.at[index, column] = (
+                value[:position]
+                + rng.choice("abcdefghijklmnopqrstuvwxyz")
+                + value[position + 1:]
+            )
 
     return df
 
@@ -131,9 +134,7 @@ def introduce_missing_values(df, columns, rate, rngs):
     indices = _get_sample_indices(df, rate, rng)
 
     for index in indices:
-        # choose a random column
         column = rng.choice(columns)
-        # make that value at (index, column) = None
         df.at[index, column] = None
 
     return df
@@ -143,28 +144,21 @@ def strip_phone_extensions(df, column):
     """Remove trailing phone extensions without changing the main number."""
     df = df.copy()
 
-    # Faker can append extensions such as "x2961", "ext. 2961", or "#2961".
     extension_pattern = r"(?i)\s*(?:ext(?:ension)?\.?|x|#)\s*\d+\s*$"
 
     for index, value in df[column].items():
         if isinstance(value, str):
             df.at[index, column] = re.sub(
-                extension_pattern,
-                "",
-                value
+                extension_pattern, "", value
             ).strip()
 
     return df
 
 
 def vary_phone_formats(df, column, rate, rngs):
-    # Remove extensions from every phone number before applying variations.
     df = strip_phone_extensions(df, column)
     rng = _get_rng(rngs)
 
-    # Keep one consistent base format for records not selected for variation.
-    # Selected records are changed to one of the other three formats, leaving
-    # four possible formats for Silver-layer standardization tests.
     indices = set(_get_sample_indices(df, rate, rng))
 
     for index, value in df[column].items():
@@ -172,18 +166,14 @@ def vary_phone_formats(df, column, rate, rngs):
             continue
 
         digits = ""
-
-        # only add to digits if its a string
         for char in value:
             if char.isdigit():
                 digits += char
 
-        # Faker may include the US country code. Remove it before formatting.
         if len(digits) == 11 and digits.startswith("1"):
             digits = digits[1:]
 
         if len(digits) != 10:
-            # Leave an unrecognized phone value unchanged after extension removal.
             continue
 
         formats = [
@@ -193,12 +183,9 @@ def vary_phone_formats(df, column, rate, rngs):
             f"{digits[:3]} {digits[3:6]} {digits[6:]}"
         ]
 
-        # Use hyphens as the base format, then introduce the other formats
-        # only for the configured sample of records.
         df.at[index, column] = formats[0]
 
         if index in indices:
-            # randomize the phone number format
             df.at[index, column] = rng.choice(formats[1:])
 
     return df
@@ -227,8 +214,6 @@ def vary_address_format(df, column, rate, rngs):
         if not isinstance(value, str):
             continue
 
-        # Match complete words without regard to capitalization, so STREET,
-        # street, Street, and mixed-case variants are all abbreviated.
         for original, abbreviated in replacements.items():
             value = re.sub(
                 rf"\b{re.escape(original)}\b",
@@ -242,8 +227,6 @@ def vary_address_format(df, column, rate, rngs):
     return df
 
 
-# if there were any changes in contact details, they are compared using
-# reference_df and
 def introduce_stale_contact_details(
     df,
     reference_df,
@@ -288,10 +271,6 @@ def introduce_duplicates(
     start_number=1,
     existing_ids=None
 ):
-    """
-    Duplicate selected records while assigning IDs that can continue
-    across separate generation batches.
-    """
     df = df.copy()
     rng = _get_rng(rngs)
 
@@ -311,13 +290,12 @@ def introduce_duplicates(
     new_ids = []
     next_number = start_number
 
-    # Generate IDs until every copied record has a globally unused ID.
     for _ in range(len(duplicates)):
-        new_id = f"{duplicate_id_prefix}-{next_number:06d}"
+        new_id = f"{duplicate_id_prefix}-{next_number:08d}"   # was :06d
 
         while new_id in used_ids:
             next_number += 1
-            new_id = f"{duplicate_id_prefix}-{next_number:06d}"
+            new_id = f"{duplicate_id_prefix}-{next_number:08d}"
 
         new_ids.append(new_id)
         used_ids.add(new_id)
@@ -347,34 +325,24 @@ def introduce_dq_anomalies(
     indices = _get_sample_indices(df, rate, rng)
 
     for index in indices:
-        # randomly selects a column for each row
         column = rng.choice(available_columns)
 
-        # if the column is numeric, introduce numeric anomalies to it
         if column in numeric_columns:
             value = df.at[index, column]
-
-            # if the data is not null, make it negative
             if pd.notna(value):
                 if value != 0:
                     df.at[index, column] = -abs(value)
                 else:
                     df.at[index, column] = -1
 
-        # introduce date anomalies to the data
         elif column in date_columns:
-            value = pd.to_datetime(
-                df.at[index, column],
-                errors="coerce"
-            )
-
-            # if the data is not null, move the date into the future
+            value = pd.to_datetime(df.at[index, column], errors="coerce")
             if pd.notna(value):
                 future_days = rng.randint(1, 365)
-
+                # `.date()` keeps the column dtype as date — otherwise mixed
+                # date/Timestamp objects cause parquet schema drift.
                 df.at[index, column] = (
-                    pd.Timestamp(as_of_date)
-                    + pd.Timedelta(days=future_days)
-                )
+                    pd.Timestamp(as_of_date) + pd.Timedelta(days=future_days)
+                ).date()
 
     return df

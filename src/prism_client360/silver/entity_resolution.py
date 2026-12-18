@@ -208,3 +208,132 @@ def run_deterministic_er(df: DataFrame) -> dict:
         "email_dob_ambiguous": email_dob_ambiguous,
         "unmatched": unmatched
     }
+
+
+
+def generate_fuzzy_candidates(df: DataFrame) -> DataFrame:
+    """
+    Generate CRM-to-CORE_ACCT candidate pairs using two blocking keys.
+    """
+
+    crm = (
+        df.filter(F.col("source_system") == "CRM")
+        .alias("crm")
+    )
+
+    core = (
+        df.filter(F.col("source_system") == "CORE_ACCT")
+        .alias("core")
+    )
+
+    # Blocking key 1: surname soundex + birth year.
+    block_1 = (
+        F.soundex(F.col("crm.last_name")) ==
+        F.soundex(F.col("core.last_name"))
+    ) & (
+        F.year(F.col("crm.dob")) ==
+        F.year(F.col("core.dob"))
+    )
+
+    # Blocking key 2: ZIP code + first-name initial.
+    block_2 = (
+        F.col("crm.zip5") == F.col("core.zip5")
+    ) & (
+        F.substring(F.col("crm.first_name"), 1, 1) ==
+        F.substring(F.col("core.first_name"), 1, 1)
+    )
+
+    candidates = (
+        crm.join(core, block_1 | block_2, "inner")
+        .select(
+            F.col("crm.source_id").alias("crm_source_id"),
+            F.col("core.source_id").alias("core_source_id"),
+            F.col("crm.full_name").alias("crm_name"),
+            F.col("core.full_name").alias("core_name"),
+            F.col("crm.dob").alias("crm_dob"),
+            F.col("core.dob").alias("core_dob"),
+            F.col("crm.address_line1").alias("crm_address"),
+            F.col("core.address_line1").alias("core_address"),
+            F.col("crm.phone").alias("crm_phone"),
+            F.col("core.phone").alias("core_phone"),
+            F.col("crm.email").alias("crm_email"),
+            F.col("core.email").alias("core_email")
+        )
+        .dropDuplicates(["crm_source_id", "core_source_id"])
+    )
+
+    # Calculate similarity and exact-match features.
+    candidates = (
+        candidates
+        .withColumn(
+            "name_similarity",
+            F.coalesce(
+                F.expr(
+                    "jaro_winkler_similarity(crm_name, core_name)"
+                ),
+                F.lit(0.0)
+            )
+        )
+        .withColumn(
+            "address_similarity",
+            F.coalesce(
+                F.expr(
+                    "jaro_winkler_similarity(crm_address, core_address)"
+                ),
+                F.lit(0.0)
+            )
+        )
+        .withColumn(
+            "dob_exact",
+            F.when(
+                F.col("crm_dob").isNotNull() &
+                (F.col("crm_dob") == F.col("core_dob")),
+                1.0
+            ).otherwise(0.0)
+        )
+        .withColumn(
+            "phone_exact",
+            F.when(
+                F.col("crm_phone").isNotNull() &
+                (F.col("crm_phone") == F.col("core_phone")),
+                1.0
+            ).otherwise(0.0)
+        )
+        .withColumn(
+            "email_exact",
+            F.when(
+                F.col("crm_email").isNotNull() &
+                (F.col("crm_email") == F.col("core_email")),
+                1.0
+            ).otherwise(0.0)
+        )
+    )
+
+    # Weights from configs/client360/er_rules.yml.
+    candidates = candidates.withColumn(
+        "weighted_score",
+        (
+            F.col("name_similarity") * 0.35 +
+            F.col("dob_exact") * 0.25 +
+            F.col("address_similarity") * 0.20 +
+            F.col("phone_exact") * 0.10 +
+            F.col("email_exact") * 0.10
+        )
+    )
+
+    return (
+        candidates
+        .withColumn(
+            "match_decision",
+            F.when(
+                F.col("weighted_score") >= 0.88,
+                "AUTO_MATCH"
+            )
+            .when(
+                F.col("weighted_score") >= 0.75,
+                "REVIEW"
+            )
+            .otherwise("NO_MATCH")
+        )
+    )
+

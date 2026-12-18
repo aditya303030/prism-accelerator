@@ -11,10 +11,10 @@ resources:
           spark_python_task:
             parameters:
               - --config
-              - /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/configs/client360/dev.yml
+              - configs/client360/dev.yml
               - --mode
               - incremental
-            python_file: /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/data_gen/generate_synthetic_data.py
+            python_file: ../data_gen/generate_synthetic_data.py
           timeout_seconds: 0
           webhook_notifications: {}
         - task_key: bronze_pre_ingestion_validation
@@ -49,6 +49,7 @@ resources:
             source: WORKSPACE
           run_if: ALL_SUCCESS
           timeout_seconds: 0
+          webhook_notifications: {}
       email_notifications:
         no_alert_for_skipped_runs: false
       environments:
@@ -57,7 +58,7 @@ resources:
             environment_version: "5"
         - environment_key: generate_synthetic_data_environment
           spec:
-            project_environment: /Workspace/Users/adityarajsharma3030@gmail.com/prism-accelerator/pyproject.toml
+            project_environment: ../pyproject.toml
       max_concurrent_runs: 1
       parent_path: /Workspace/Users/adityarajsharma3030@gmail.com
       performance_target: PERFORMANCE_OPTIMIZED

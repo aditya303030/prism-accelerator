@@ -105,16 +105,16 @@ def build_client_xref(
             "Resolved mapping contains source records not present in ER input."
         )
 
-    client_xref = (
-        resolved_mapping
-        .select(
-            "source_system",
-            "source_id",
-            "golden_client_id",
-            "match_rule",
-            F.col("match_score").cast("double").alias("match_score")
-        )
-        .withColumn("matched_at", F.current_timestamp())
+    client_xref = resolved_mapping.select(
+        "source_system",
+        "source_id",
+        "golden_client_id",
+        "match_rule",
+        F.col("match_score").cast("double").alias("match_score"),
+        F.coalesce(
+            F.col("matched_at"),
+            F.current_timestamp()
+        ).alias("matched_at")
     )
 
     return client_xref
