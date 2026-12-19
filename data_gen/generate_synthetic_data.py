@@ -53,25 +53,44 @@ from generators.source_data import (
 )
 
 def _resolve_config_path(config_arg: str) -> str:
-    """Resolve --config relative to cwd OR the script's location.
-
-    Handles both:
-      - interactive:  cwd = repo root       → `configs/client360/dev.yml` works
-      - job:          cwd = data_gen/       → falls back to `../configs/client360/dev.yml`
+    """
+    Resolve the --config argument. Order:
+      1. absolute path that exists
+      2. relative to __file__ (works on classic clusters where __file__ is defined)
+      3. relative to cwd
+      4. walk up from cwd until found
     """
     p = Path(config_arg)
-    if p.exists():
+
+    # 1. absolute path
+    if p.is_absolute() and p.exists():
         return str(p)
 
-    script_dir = Path(__file__).resolve().parent
-    for base in (script_dir, script_dir.parent):
-        candidate = base / config_arg
+    # 2. relative to __file__ if defined (classic clusters / interactive)
+    try:
+        script_dir = Path(__file__).resolve().parent
+        for base in (script_dir, script_dir.parent):
+            candidate = base / config_arg
+            if candidate.exists():
+                return str(candidate)
+    except NameError:
+        pass  # serverless exec — __file__ not defined
+
+    # 3. relative to cwd
+    cwd_path = Path.cwd() / config_arg
+    if cwd_path.exists():
+        return str(cwd_path)
+
+    # 4. walk up from cwd
+    current = Path.cwd().resolve()
+    for parent in (current, *current.parents):
+        candidate = parent / config_arg
         if candidate.exists():
             return str(candidate)
 
     raise FileNotFoundError(
         f"Config file not found: {config_arg}. "
-        f"Tried cwd and relative to {script_dir}."
+        f"Checked __file__ (if defined), cwd ({Path.cwd()}), and parents."
     )
 
 

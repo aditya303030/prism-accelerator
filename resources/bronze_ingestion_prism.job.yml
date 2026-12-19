@@ -18,6 +18,7 @@ resources:
           timeout_seconds: 0
           webhook_notifications: {}
         - task_key: bronze_pre_ingestion_validation
+          environment_key: generate_synthetic_data_environment
           depends_on:
             - task_key: generate_synthetic_data
           disabled: false
@@ -25,10 +26,15 @@ resources:
           notebook_task:
             notebook_path: ../notebooks/production/bronze_pre_ingestion_validation.ipynb
             source: WORKSPACE
+            base_parameters:
+              config_path: "configs/client360/dev.yml"
+              generation_mode: "incremental"
+              batch_id: ""
           run_if: ALL_SUCCESS
           timeout_seconds: 0
           webhook_notifications: {}
         - task_key: bronze_ingestion
+          environment_key: generate_synthetic_data_environment
           depends_on:
             - task_key: bronze_pre_ingestion_validation
           disabled: false
@@ -36,10 +42,15 @@ resources:
           notebook_task:
             notebook_path: ../notebooks/production/bronze_ingestion.ipynb
             source: WORKSPACE
+            base_parameters:
+              config_path: "configs/client360/dev.yml"
+              generation_mode: "incremental"
+              batch_id: ""
           run_if: ALL_SUCCESS
           timeout_seconds: 0
           webhook_notifications: {}
         - task_key: bronze_post_ingestion_validation
+          environment_key: generate_synthetic_data_environment
           depends_on:
             - task_key: bronze_ingestion
           disabled: false
@@ -47,6 +58,10 @@ resources:
           notebook_task:
             notebook_path: ../notebooks/production/bronze_post_ingestion_validation.ipynb
             source: WORKSPACE
+            base_parameters:
+              config_path: "configs/client360/dev.yml"
+              generation_mode: "incremental"
+              batch_id: ""
           run_if: ALL_SUCCESS
           timeout_seconds: 0
           webhook_notifications: {}
