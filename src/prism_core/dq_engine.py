@@ -7,8 +7,8 @@ Architecture:
     - Per-rule outcomes go to ops.dq_results (one row per rule per dataset per batch).
     - Per-row failures go to ops.dq_quarantine (one row per (rule, failing record)).
     - The engine is layer-agnostic — same code runs at Bronze, Silver, and Gold.
-    - Idempotent — re-running the same (layer, batch_id) deletes prior rows and
-      re-inserts, so repeat runs don't accumulate duplicates.
+    - Idempotent — re-running the same (layer, dataset, batch_id) deletes prior
+      rows and re-inserts, so repeat runs don't accumulate duplicates.
 """
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -209,12 +209,17 @@ def _qid(batch_id, dataset, rule_id, record_hash):
 # _delete_existing_batch — idempotency helper.
 # ─────────────────────────────────────────────────────────────────────────────
 def _delete_existing_batch(spark: SparkSession, config: dict,
-                           layer: str, batch_id: str):
-    """Wipe prior rows for (layer, batch_id) so re-runs don't duplicate.
+                           layer: str, batch_id: str, dataset: str):
+    """Wipe prior rows for (layer, dataset, batch_id) so re-runs don't duplicate.
 
     Uses DeltaTable.delete() with a Delta-predicate condition — much faster
-    than loading the whole table and re-writing. Filters by both layer and
-    batch_id because the ops tables are shared across layers.
+    than loading the whole table and re-writing.
+
+    Scoped by layer + dataset + batch_id because:
+      - layer: shared ops tables across Bronze / Silver / Gold
+      - dataset: evaluate_rules is called once per dataset in the same run —
+        without the dataset filter, each call would wipe prior datasets' rows
+      - batch_id: re-running the same batch wipes and re-inserts its own rows
     """
     for tbl in ("dq_results", "dq_quarantine"):
         fq = ops_table(config, tbl)
@@ -222,11 +227,13 @@ def _delete_existing_batch(spark: SparkSession, config: dict,
         if not spark.catalog.tableExists(fq):
             continue
         dt = DeltaTable.forName(spark, fq)
-        # Always scope by layer — Silver batch_id 'full_<ts>' and Bronze 'full_<ts>'
-        # can coexist; without layer filter we'd delete Silver rows when re-running Bronze.
-        condition = F.col("layer") == layer
+        # Always scope by layer + dataset — Silver batch_id 'full_<ts>' and
+        # Bronze 'full_<ts>' can coexist; per-dataset delete avoids wiping other
+        # datasets' results from the same batch.
+        condition = (F.col("layer") == layer) & (F.col("dataset") == dataset)
         # If batch_id is provided, also filter by it. When batch_id is None (rare
-        # in this flow — full mode always has logical_batch_id), only layer filter applies.
+        # in this flow — full mode always has logical_batch_id), only
+        # layer+dataset filter applies.
         if batch_id is not None:
             condition = condition & (F.col("batch_id") == batch_id)
         dt.delete(condition)
@@ -260,7 +267,7 @@ def evaluate_rules(
         business_key_cols  — PK columns to project into quarantine for traceability
         write_quarantine   — if False, don't write to ops.dq_quarantine (useful for smoke tests)
         quarantine_limit   — cap quarantine rows per rule per run (prevents runaway writes)
-        idempotent         — if True, delete prior rows for (layer, batch_id) before insert
+        idempotent         — if True, delete prior rows for (layer, dataset, batch_id) before insert
 
     Returns per-dataset summary:
         {dataset, total_rows, quarantined_distinct_hashes, overall_pass_rate, rules}
@@ -363,10 +370,12 @@ def evaluate_rules(
                     "status": "NEW",
                 })
 
-    # ── Step 3: idempotency — wipe prior rows for this (layer, batch_id) before insert ──
+    # ── Step 3: idempotency — wipe prior rows for this (layer, dataset, batch_id) before insert ──
     # Do this AFTER evaluation so a failure mid-evaluation doesn't leave the table empty.
+    # Scoped to this dataset only — otherwise the 10 per-dataset calls in the notebook
+    # loop would wipe each other's rows.
     if idempotent and ctx.batch_id:
-        _delete_existing_batch(spark, config, ctx.layer, ctx.batch_id)
+        _delete_existing_batch(spark, config, ctx.layer, ctx.batch_id, dataset)
 
     # ── Step 4: write results + quarantine to ops tables ──
     if results_rows:
