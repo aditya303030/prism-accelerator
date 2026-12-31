@@ -117,6 +117,11 @@ def discover_current_run_files(
 
         if mode == "incremental":
             candidates = [f for f in candidates if f"_{batch_id}_" in f.name]
+        else:
+            # Full-mode files have no batch_id segment; exclude incremental files.
+            # All auto-generated + manual batch IDs start with "batch_" so the
+            # filename contains "_batch_" only for incremental files.
+            candidates = [f for f in candidates if "_batch_" not in f.name]
 
         if not candidates:
             if mode == "incremental" and dataset in static_datasets:

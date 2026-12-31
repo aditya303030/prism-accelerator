@@ -1,0 +1,259 @@
+bronze:
+  business_keys:
+    acct_customer:         [customer_id]
+    acct_account:          [account_id]
+    acct_account_owner:    [account_id, customer_id, ownership_role]
+    crm_contact:           [contact_id]
+    crm_interaction:       [interaction_id]
+    cust_holding_snapshot: [snapshot_date, account_id, security_id]
+    cust_security_master:  [security_id]
+    txn_ledger:            [txn_id]
+    ref_advisor:           [advisor_id]
+    ref_branch:            [branch_id]
+
+  common:
+    - rule_id: audit_columns_not_null
+      rule_name: audit_columns_not_null
+      rule_category: expression
+      severity: error
+      columns: [_ingested_at, _source_file, _batch_id, _record_hash]
+      expression: "_ingested_at IS NOT NULL AND _source_file IS NOT NULL AND _batch_id IS NOT NULL AND _record_hash IS NOT NULL"
+
+    - rule_id: record_hash_format
+      rule_name: record_hash_format
+      rule_category: regex
+      severity: error
+      columns: [_record_hash]
+      pattern: "^[0-9a-f]{64}$"
+
+  acct_customer:
+    - rule_id: acct_customer_id_unique
+      rule_name: customer_id_unique
+      rule_category: unique
+      severity: error
+      columns: [customer_id]
+    - rule_id: acct_customer_kyc_domain
+      rule_name: kyc_status_domain
+      rule_category: domain
+      severity: error
+      columns: [kyc_status]
+      filter: "kyc_status IS NOT NULL"
+      allowed: [VERIFIED, PENDING, EXPIRED]
+    - rule_id: acct_customer_risk_domain
+      rule_name: risk_profile_domain
+      rule_category: domain
+      severity: error
+      columns: [risk_profile]
+      filter: "risk_profile IS NOT NULL"
+      allowed: [CONSERVATIVE, MODERATE, GROWTH, AGGRESSIVE]
+
+  acct_account:
+    - rule_id: acct_account_id_unique
+      rule_name: account_id_unique
+      rule_category: unique
+      severity: error
+      columns: [account_id]
+    - rule_id: acct_account_status_domain
+      rule_name: status_domain
+      rule_category: domain
+      severity: error
+      columns: [status]
+      filter: "status IS NOT NULL"
+      allowed: [ACTIVE, CLOSED, RESTRICTED]
+    - rule_id: acct_account_type_domain
+      rule_name: account_type_domain
+      rule_category: domain
+      severity: error
+      columns: [account_type]
+      filter: "account_type IS NOT NULL"
+      allowed: [IRA, ROTH_IRA, TAXABLE, TRUST]
+    - rule_id: acct_account_open_date_future
+      rule_name: open_date_future
+      rule_category: range
+      severity: error
+      columns: [open_date]
+      filter: "open_date IS NOT NULL"
+      max: "__current_date__"
+
+  acct_account_owner:
+    - rule_id: acct_owner_composite_unique
+      rule_name: owner_tuple_unique
+      rule_category: unique
+      severity: error
+      columns: [account_id, customer_id, ownership_role]
+    - rule_id: acct_owner_role_domain
+      rule_name: ownership_role_domain
+      rule_category: domain
+      severity: error
+      columns: [ownership_role]
+      filter: "ownership_role IS NOT NULL"
+      allowed: [PRIMARY, JOINT, BENEFICIARY]
+    - rule_id: acct_owner_one_primary
+      rule_name: one_primary_per_account
+      rule_category: unique
+      severity: error
+      columns: [account_id]
+      filter: "ownership_role = 'PRIMARY'"
+
+  crm_contact:
+    - rule_id: crm_contact_id_unique
+      rule_name: contact_id_unique
+      rule_category: unique
+      severity: error
+      columns: [contact_id]
+    - rule_id: crm_contact_segment_domain
+      rule_name: segment_domain
+      rule_category: domain
+      severity: error
+      columns: [segment]
+      filter: "segment IS NOT NULL"
+      allowed: [MASS_AFFLUENT, HNW, UHNW]
+
+  crm_interaction:
+    - rule_id: crm_interaction_id_unique
+      rule_name: interaction_id_unique
+      rule_category: unique
+      severity: error
+      columns: [interaction_id]
+    - rule_id: crm_interaction_type_domain
+      rule_name: interaction_type_domain
+      rule_category: domain
+      severity: error
+      columns: [interaction_type]
+      filter: "interaction_type IS NOT NULL"
+      allowed: [MEETING, CALL, EMAIL, REVIEW, COMPLAINT]
+    - rule_id: crm_interaction_channel_domain
+      rule_name: channel_domain
+      rule_category: domain
+      severity: error
+      columns: [channel]
+      filter: "channel IS NOT NULL"
+      allowed: [IN_PERSON, PHONE, VIDEO, PORTAL]
+    - rule_id: crm_interaction_sentiment_domain
+      rule_name: sentiment_domain
+      rule_category: domain
+      severity: error
+      columns: [sentiment]
+      filter: "sentiment IS NOT NULL"
+      allowed: [POSITIVE, NEUTRAL, NEGATIVE]
+    - rule_id: crm_interaction_case_status_domain
+      rule_name: case_status_domain
+      rule_category: domain
+      severity: error
+      columns: [case_status]
+      filter: "case_status IS NOT NULL"
+      allowed: [OPEN, CLOSED]
+    - rule_id: crm_interaction_date_future
+      rule_name: interaction_date_future
+      rule_category: range
+      severity: error
+      columns: [interaction_date]
+      filter: "interaction_date IS NOT NULL"
+      max: "__current_date__"
+
+  cust_holding_snapshot:
+    - rule_id: holdings_composite_unique
+      rule_name: holdings_unique
+      rule_category: unique
+      severity: error
+      columns: [snapshot_date, account_id, security_id]
+    - rule_id: holdings_quantity_non_negative
+      rule_name: quantity_non_negative
+      rule_category: range
+      severity: error
+      columns: [quantity]
+      min: 0
+    - rule_id: holdings_price_non_negative
+      rule_name: price_non_negative
+      rule_category: range
+      severity: error
+      columns: [price]
+      min: 0
+    - rule_id: holdings_market_value_non_negative
+      rule_name: market_value_non_negative
+      rule_category: range
+      severity: error
+      columns: [market_value]
+      min: 0
+    - rule_id: holdings_cost_basis_non_negative
+      rule_name: cost_basis_non_negative
+      rule_category: range
+      severity: error
+      columns: [cost_basis]
+      min: 0
+    - rule_id: holdings_snapshot_date_future
+      rule_name: snapshot_date_future
+      rule_category: range
+      severity: error
+      columns: [snapshot_date]
+      filter: "snapshot_date IS NOT NULL"
+      max: "__current_date__"
+
+  cust_security_master:
+    - rule_id: security_id_unique
+      rule_name: security_id_unique
+      rule_category: unique
+      severity: error
+      columns: [security_id]
+    - rule_id: security_asset_class_domain
+      rule_name: asset_class_domain
+      rule_category: domain
+      severity: error
+      columns: [asset_class]
+      filter: "asset_class IS NOT NULL"
+      allowed: [EQUITY, FIXED_INCOME, CASH, ALT]
+
+  txn_ledger:
+    - rule_id: txn_id_unique
+      rule_name: txn_id_unique
+      rule_category: unique
+      severity: error
+      columns: [txn_id]
+    - rule_id: txn_type_domain
+      rule_name: txn_type_domain
+      rule_category: domain
+      severity: error
+      columns: [txn_type]
+      filter: "txn_type IS NOT NULL"
+      allowed: [BUY, SELL, DEPOSIT, WITHDRAWAL, DIVIDEND]
+    - rule_id: txn_quantity_non_negative
+      rule_name: quantity_non_negative
+      rule_category: range
+      severity: error
+      columns: [quantity]
+      min: 0
+    - rule_id: txn_amount_sign
+      rule_name: amount_sign_matches_type
+      rule_category: expression
+      severity: error
+      columns: [txn_type, amount]
+      filter: "txn_type IS NOT NULL AND amount IS NOT NULL"
+      expression: "(txn_type IN ('BUY','WITHDRAWAL') AND amount < 0) OR (txn_type IN ('SELL','DEPOSIT','DIVIDEND') AND amount > 0)"
+    - rule_id: txn_trade_date_future
+      rule_name: trade_date_future
+      rule_category: range
+      severity: error
+      columns: [trade_date]
+      filter: "trade_date IS NOT NULL"
+      max: "__current_date__"
+    - rule_id: txn_settle_date_future
+      rule_name: settle_date_future
+      rule_category: range
+      severity: error
+      columns: [settle_date]
+      filter: "settle_date IS NOT NULL"
+      max: "__current_date__"
+
+  ref_advisor:
+    - rule_id: ref_advisor_id_unique
+      rule_name: advisor_id_unique
+      rule_category: unique
+      severity: error
+      columns: [advisor_id]
+
+  ref_branch:
+    - rule_id: ref_branch_id_unique
+      rule_name: branch_id_unique
+      rule_category: unique
+      severity: error
+      columns: [branch_id]

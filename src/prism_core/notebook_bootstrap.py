@@ -9,6 +9,7 @@ Usage (cell 1 of any production/dev notebook):
 import importlib
 import sys
 from pathlib import Path
+from typing import Optional
 
 _MARKER_CONFIG = "configs/client360/dev.yml"
 
@@ -31,8 +32,8 @@ def _ensure_widget(dbutils, name: str, default, label: str):
 def bootstrap(
     dbutils,
     config_default: str = "configs/client360/dev.yml",
-    default_mode: str = None,
-    default_batch: str = None,
+    default_mode: Optional[str] = None,
+    default_batch: Optional[str] = None,
     reload_modules: bool = True,
 ) -> dict:
     repo_root = find_repo_root()
@@ -56,19 +57,28 @@ def bootstrap(
     _ensure_widget(dbutils, "batch_id", default_batch, "Batch ID (incremental only)")
     _ensure_widget(dbutils, "run_id", "", "Optional run ID (blank = auto)")
 
+    # Reload prism modules individually — one missing module shouldn't skip
+    # reloading the rest. Ordered by dependency (leaf modules first) so each
+    # module picks up the latest version of its dependencies.
     if reload_modules:
-        try:
-            import prism_core.ingestion.schemas as _schemas
-            import prism_core.ingestion.schema_validation as _sv
-            import prism_core.ingestion.autoloader as _al
-            import prism_core.ingestion.audit as _au
-            import prism_core.ingestion.writer as _wr
-            import prism_core.ingestion.pipeline as _pl
-            import prism_core.ingestion.source_files as _sf
-            for m in (_schemas, _sv, _al, _au, _wr, _pl, _sf):
-                importlib.reload(m)
-        except ImportError:
-            pass
+        for mod_name in (
+            "prism_core.config_loader",
+            "prism_core.ops",
+            "prism_core.dq_engine",
+            "prism_core.ingestion.schemas",
+            "prism_core.ingestion.schema_registry",
+            "prism_core.ingestion.schema_validation",
+            "prism_core.ingestion.autoloader",
+            "prism_core.ingestion.audit",
+            "prism_core.ingestion.writer",
+            "prism_core.ingestion.pipeline",
+            "prism_core.ingestion.source_files",
+        ):
+            try:
+                mod = importlib.import_module(mod_name)
+                importlib.reload(mod)
+            except ImportError:
+                pass
 
     return {
         "repo_root": repo_root,
