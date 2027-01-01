@@ -1,5 +1,5 @@
 import pandas as pd
-from datetime import timedelta
+from datetime import date, timedelta
 
 def generate_accounts(config, golden_clients, rngs, start_number=1):
     fake = rngs["faker"]
@@ -402,9 +402,13 @@ def generate_transactions(config, accounts, securities, rngs, start_number=1):
                 end_date="today"
             )
 
-            # Generate a settlement date 1–3 days after the trade date.
-            settle_date = trade_date + timedelta(
-                days=rng.randint(1, 3)
+            # Generate a settlement date 1–3 days after the trade date, clamped to
+            # today so a recently-executed trade never lands a settle_date in the
+            # future. Future settle dates in the data come only from the
+            # dq_anomalies injector, not from this generator step.
+            settle_date = min(
+                trade_date + timedelta(days=rng.randint(1, 3)),
+                date.today(),
             )
 
             # Generate a random transaction amount between $100 and $10,000.
